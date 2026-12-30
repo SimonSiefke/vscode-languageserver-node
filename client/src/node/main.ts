@@ -635,6 +635,9 @@ export class SettingMonitor {
 		Workspace.onDidChangeConfiguration(this.onDidChangeConfiguration, this, this._listeners);
 		this.onDidChangeConfiguration();
 		return new Disposable(() => {
+			for (const listener of this._listeners.splice(0)) {
+				listener.dispose();
+			}
 			if (this._client.needsStop()) {
 				void this._client.stop();
 			}
