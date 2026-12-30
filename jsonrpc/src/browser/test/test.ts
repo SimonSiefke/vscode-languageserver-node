@@ -89,6 +89,44 @@ suite('Browser IPC Reader / Writer', () => {
 		void writer.write(request);
 	});
 
+	test('Dispose removes the listeners from the port', () => {
+		const { port1: port } = new MessageChannel();
+		const errorListeners = new Set<unknown>();
+		const addEventListener = port.addEventListener;
+		const removeEventListener = port.removeEventListener;
+		port.addEventListener = (type: string, listener: any) => {
+			assert.strictEqual(type, 'error');
+			errorListeners.add(listener);
+			addEventListener.call(port, type, listener);
+		};
+		port.removeEventListener = (type: string, listener: any) => {
+			assert.strictEqual(type, 'error');
+			errorListeners.delete(listener);
+			removeEventListener.call(port, type, listener);
+		};
+		const reader = new BrowserMessageReader(port);
+		const writer = new BrowserMessageWriter(port);
+		assert.strictEqual(errorListeners.size, 2);
+		reader.dispose();
+		writer.dispose();
+		assert.strictEqual(errorListeners.size, 0);
+		assert.strictEqual(port.onmessage, null);
+		port.close();
+	});
+
+	test('Dispose keeps the message listener of a newer reader', () => {
+		const { port1: port } = new MessageChannel();
+		const oldReader = new BrowserMessageReader(port);
+		const newReader = new BrowserMessageReader(port);
+		const listener = port.onmessage;
+		oldReader.dispose();
+		assert.ok(listener !== null);
+		assert.strictEqual(port.onmessage, listener);
+		newReader.dispose();
+		assert.strictEqual(port.onmessage, null);
+		port.close();
+	});
+
 	test('MessageBuffer Simple', () => {
 		const buffer = RIL().messageBuffer.create('utf-8');
 		// TextEncoder don't support ascii. But utf-8 creates the same for the header.
