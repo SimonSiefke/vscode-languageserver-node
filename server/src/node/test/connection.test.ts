@@ -280,4 +280,54 @@ suite('Connection Tests', () => {
 		});
 		void clientConnection.sendRequest(DeclarationRequest.type, progressParams);
 	});
+
+	test('Watches each client process with one timer', async () => {
+		const checks: (() => void)[] = [];
+		const setInterval = global.setInterval;
+		const kill = process.kill;
+		const exit = process.exit;
+		const checked: number[] = [];
+		const exitCodes: unknown[] = [];
+
+		async function initialize(processId: number): Promise<void> {
+			const up = new TestStream();
+			const down = new TestStream();
+			const server = createConnection(up, down);
+			const client = createConnection(down, up);
+			server.listen();
+			client.listen();
+			await client.sendRequest(InitializeRequest.type, { rootUri: null, processId, capabilities: {}, workspaceFolders: null });
+			client.dispose();
+			server.dispose();
+		}
+
+		global.setInterval = ((callback: () => void) => { checks.push(callback); }) as unknown as typeof global.setInterval;
+		process.kill = (processId) => {
+			checked.push(processId);
+			if (processId === 1002) {
+				throw new Error('Process does not exist');
+			}
+			return true;
+		};
+		process.exit = ((code) => { exitCodes.push(code); }) as typeof process.exit;
+		try {
+			await initialize(1001);
+			await initialize(1001);
+			assert.strictEqual(checks.length, 1);
+
+			await initialize(1002);
+			await initialize(1001);
+			assert.strictEqual(checks.length, 2);
+
+			checks[0]();
+			assert.deepStrictEqual(exitCodes, []);
+			checks[1]();
+			assert.deepStrictEqual(exitCodes, [1]);
+			assert.deepStrictEqual(checked, [1001, 1002]);
+		} finally {
+			global.setInterval = setInterval;
+			process.kill = kill;
+			process.exit = exit;
+		}
+	});
 });

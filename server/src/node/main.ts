@@ -77,12 +77,15 @@ function setupExitTimer(): void {
 }
 setupExitTimer();
 
+const watchedProcessIds: Set<number> = new Set();
 const watchDog: WatchDog = {
 	initialize: (params: InitializeParams): void => {
 		const processId = params.processId;
-		if (Is.number(processId) && exitTimer === undefined) {
+		if (Is.number(processId) && exitTimer === undefined && !watchedProcessIds.has(processId)) {
 			// We received a parent process id. Set up a timer to periodically check
-			// if the parent is still alive.
+			// if the parent is still alive. One timer per process is enough, even if
+			// the process connects more than once.
+			watchedProcessIds.add(processId);
 			setInterval(() => {
 				try {
 					process.kill(processId, <any>0);
