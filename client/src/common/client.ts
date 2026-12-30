@@ -1012,6 +1012,10 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		return {
 			dispose: () => {
 				this._requestHandlers.delete(method);
+				// A restart makes the handlers pending again. Keep a handler that was registered later.
+				if (this._pendingRequestHandlers.get(method) === handler) {
+					this._pendingRequestHandlers.delete(method);
+				}
 				disposable.dispose();
 			}
 		};
@@ -1118,6 +1122,10 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		return {
 			dispose: () => {
 				this._notificationHandlers.delete(method);
+				// A restart makes the handlers pending again. Keep a handler that was registered later.
+				if (this._pendingNotificationHandlers.get(method) === handler) {
+					this._pendingNotificationHandlers.delete(method);
+				}
 				disposable.dispose();
 			}
 		};
@@ -1138,7 +1146,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	}
 
 	public onProgress<P>(type: ProgressType<P>, token: string | number, handler: NoInfer<NotificationHandler<P>>): Disposable {
-		this._progressHandlers.set(token, { type, handler });
+		const data = { type, handler };
+		this._progressHandlers.set(token, data);
 		const connection = this.activeConnection();
 		let disposable: Disposable;
 		const handleWorkDoneProgress = this._clientOptions.middleware?.handleWorkDoneProgress;
@@ -1159,7 +1168,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				}
 			};
 		} else {
-			this._pendingProgressHandlers.set(token, { type, handler });
+			this._pendingProgressHandlers.set(token, data);
 			disposable = {
 				dispose: () => {
 					this._pendingProgressHandlers.delete(token);
@@ -1174,6 +1183,10 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		return {
 			dispose: (): void => {
 				this._progressHandlers.delete(token);
+				// A restart makes the handlers pending again. Keep a handler that was registered later.
+				if (this._pendingProgressHandlers.get(token) === data) {
+					this._pendingProgressHandlers.delete(token);
+				}
 				disposable.dispose();
 			}
 		};
