@@ -1318,8 +1318,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		this._onStart = promise;
 
 		// A previous shutdown disposed the diagnostic collection and set it to
-		// `null` to prevent recreation. On (re)start we re-enable lazy creation.
-		this._diagnostics = undefined;
+		// `null` to prevent recreation. On (re)start we re-enable lazy creation. A
+		// collection that was created before the start is kept.
+		if (this._diagnostics === null) {
+			this._diagnostics = undefined;
+		}
 
 		// When we start make all buffer handlers pending so that they
 		// get added.

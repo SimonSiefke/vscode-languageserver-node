@@ -2853,6 +2853,35 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('A diagnostic collection created before the start is disposed with the client', async () => {
+		const collections: Set<vscode.DiagnosticCollection> = new Set();
+		const client = new lsclient.LanguageClient('early-diagnostics', 'Early diagnostics', {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			diagnosticCollectionProvider: {
+				create: (name) => {
+					const collection = vscode.languages.createDiagnosticCollection(name);
+					collections.add(collection);
+					return collection;
+				},
+				dispose: (collection) => {
+					collections.delete(collection);
+					collection.dispose();
+				}
+			}
+		});
+		try {
+			const diagnostics = client.diagnostics;
+			assert.ok(diagnostics);
+			await client.start();
+			assert.strictEqual(client.diagnostics, diagnostics);
+		} finally {
+			await client.dispose();
+		}
+		assert.strictEqual(collections.size, 0);
+	}).timeout(10000);
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
