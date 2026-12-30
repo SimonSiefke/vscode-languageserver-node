@@ -16,7 +16,7 @@ import { CancellationTokenSource, RequestType, RequestType0, RequestType3, Respo
 
 import * as hostConnection from '../main';
 import { getCustomCancellationStrategy } from './customCancellationStrategy';
-import { ParameterStructures } from '../../common/messages';
+import { Message, ParameterStructures, RequestMessage } from '../../common/messages';
 import { MessageChannel } from 'worker_threads';
 
 interface TestDuplex extends Duplex {
@@ -366,6 +366,26 @@ suite('Connection', () => {
 			assert.strictEqual(error.code, ErrorCodes.MethodNotFound);
 			done();
 		});
+	});
+
+	test('Response without result and error completes the request', async () => {
+		const duplexStream1 = new TestDuplex('ds1');
+		const duplexStream2 = new TestDuplex('ds2');
+
+		const reader = new hostConnection.StreamMessageReader(duplexStream2);
+		const writer = new hostConnection.StreamMessageWriter(duplexStream1);
+		reader.listen((message) => {
+			void writer.write({ jsonrpc: '2.0', id: (message as RequestMessage).id } as Message);
+		});
+
+		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger);
+		client.listen();
+		try {
+			await assert.rejects(client.sendRequest('test/invalidResponse'), /neither a result nor an error/);
+			assert.strictEqual(client.hasPendingResponse(), false);
+		} finally {
+			client.dispose();
+		}
 	});
 
 	test('Trace includes error code and message when sending an error response', (done) => {
