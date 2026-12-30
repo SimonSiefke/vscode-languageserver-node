@@ -1806,6 +1806,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		this._pendingChangeDelayer.trigger(async () => {
 			const connection = this.activeConnection();
 			if (connection === undefined) {
+				// A middleware can deliver a change after the client is stopped. There is no
+				// connection to wait for then.
+				if (this.$state === ClientState.Stopping || this.$state === ClientState.Stopped || this.$state === ClientState.StartFailed) {
+					return;
+				}
 				this.triggerPendingChangeDelivery();
 				return;
 			}

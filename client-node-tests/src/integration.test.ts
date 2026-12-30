@@ -2853,6 +2853,45 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('A change delivered after the client is stopped does not schedule timers forever', async () => {
+		let release!: () => void;
+		const released = new Promise<void>(resolve => { release = resolve; });
+		const documentSelector = [{ scheme: 'test-late-change', language: 'plaintext' }];
+		const client = new lsclient.LanguageClient('late-change', 'Late change', {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			documentSelector,
+			middleware: {
+				didChange: async (event, next) => {
+					await released;
+					await next(event);
+				}
+			}
+		});
+		await client.start();
+		const feature = client.getFeature(lsclient.DidChangeTextDocumentNotification.method);
+		feature.register({ id: '1', registerOptions: { documentSelector, syncKind: lsclient.TextDocumentSyncKind.Full } });
+		const document = { uri: vscode.Uri.parse('test-late-change:/test.txt'), languageId: 'plaintext', version: 2, getText: () => 'changed' } as any as vscode.TextDocument;
+		const changed = feature.getProvider(document)!.send({ document, contentChanges: [{ text: 'changed' }] } as any);
+		await client.dispose();
+
+		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const schedule = sinon.spy(globalThis, 'setTimeout');
+		// The delay for sending changes. The extension host has timers of its own.
+		const deliveries = () => schedule.getCalls().filter(call => call.args[1] === 250).length;
+		try {
+			release();
+			await changed;
+			assert.strictEqual(deliveries(), 1, 'after delivering the change');
+			await clock.tickAsync(1000);
+			assert.strictEqual(deliveries(), 1, 'after the delay');
+		} finally {
+			schedule.restore();
+			clock.restore();
+		}
+	}).timeout(10000);
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
