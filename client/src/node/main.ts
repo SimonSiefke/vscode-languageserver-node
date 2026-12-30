@@ -262,6 +262,10 @@ export class LanguageClient extends BaseLanguageClient {
 		});
 	}
 
+	protected terminatesServerProcess(): boolean {
+		return this._serverProcess !== undefined && !this._isDetached;
+	}
+
 	private checkProcessDied(childProcess: ChildProcess | undefined): void {
 		if (!childProcess || childProcess.pid === undefined) {
 			return;

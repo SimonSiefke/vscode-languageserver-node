@@ -1611,12 +1611,12 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				}
 				this.error('Server initialization failed.', error);
 			}
-			this.stopAfterFailedInitialize();
+			this.stopAfterFailedInitialize(connection);
 			throw error;
 		}
 	}
 
-	private stopAfterFailedInitialize(): void {
+	private stopAfterFailedInitialize(connection: Connection): void {
 		// The client is still starting, so the base shutdown rejects because the client is
 		// not running. Calling stop() still lets subclasses release what they own: the Node
 		// client terminates the server process. Nothing awaits the result, so handle the
@@ -1624,6 +1624,20 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		this.stop().catch((error) => {
 			this.error(`Stopping server failed`, error, false);
 		});
+		// Terminating a server process closes the connection. Otherwise, for example with a
+		// socket, nothing would close it. Disposing it skips the close handling, which could
+		// restart a client whose server just refused to initialize.
+		if (!this.terminatesServerProcess()) {
+			connection.end();
+			connection.dispose();
+		}
+	}
+
+	/**
+	 * Whether stopping the client terminates a server process that the client started.
+	 */
+	protected terminatesServerProcess(): boolean {
+		return false;
 	}
 
 	private _clientGetRootPath(): string | undefined {

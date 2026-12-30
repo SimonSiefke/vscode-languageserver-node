@@ -5,6 +5,7 @@
 'use strict';
 
 import * as assert from 'assert';
+import * as net from 'net';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
@@ -2853,6 +2854,39 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('A refused initialization closes the socket to the server and does not restart', async () => {
+		const server = net.createServer(socket => {
+			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(socket), new lsclient.StreamMessageWriter(socket));
+			connection.onRequest(lsclient.InitializeRequest.type, () => new lsclient.ResponseError<lsclient.InitializeError>(1, 'Initialization refused'));
+			connection.listen();
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		let closed!: Promise<void>;
+		const client = new lsclient.LanguageClient('refused-socket', 'Refused socket', () => new Promise<lsclient.StreamInfo>((resolve, reject) => {
+			const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+			closed = new Promise(resolve => socket.once('close', () => resolve()));
+			socket.once('error', reject);
+			socket.once('connect', () => resolve({ reader: socket, writer: socket }));
+		}), {
+			// The default error handler restarts the client when the connection gets closed.
+			initializationFailedHandler: () => false
+		});
+		const states: lsclient.State[] = [];
+		client.onDidChangeState(event => states.push(event.newState));
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await assert.rejects(client.start(), /Initialization refused/);
+			await closed;
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(states, [lsclient.State.Starting, lsclient.State.StartFailed]);
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose().catch(() => {});
+			client.outputChannel.dispose();
+			server.close();
+		}
+	}).timeout(5000);
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
