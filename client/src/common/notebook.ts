@@ -1002,6 +1002,7 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 
 	private readonly client: FeatureClient<NotebookDocumentMiddleware, $NotebookDocumentOptions>;
 	private readonly registrations: Map<string, NotebookDocumentSyncFeatureProvider>;
+	private readonly cellListeners: vscode.Disposable[];
 	private dedicatedChannel: vscode.DocumentSelector | undefined;
 	private _onChangeNotificationSent: vscode.EventEmitter<VNotebookDocumentChangeEvent>;
 	private _onOpenNotificationSent: vscode.EventEmitter<vscode.NotebookDocument>;
@@ -1011,12 +1012,15 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 	constructor(client: FeatureClient<NotebookDocumentMiddleware, $NotebookDocumentOptions>) {
 		this.client = client;
 		this.registrations = new Map();
+		this.cellListeners = [];
 		this.registrationType = proto.NotebookDocumentSyncRegistrationType.type;
 		this._onChangeNotificationSent = new vscode.EventEmitter<VNotebookDocumentChangeEvent>();
 		this._onOpenNotificationSent = new vscode.EventEmitter<vscode.NotebookDocument>();
 		this._onCloseNotificationSent = new vscode.EventEmitter<vscode.NotebookDocument>();
 		this._onSaveNotificationSent = new vscode.EventEmitter<vscode.NotebookDocument>();
+	}
 
+	private listenToCells(): void {
 		// We don't receive an event for cells where the document changes its language mode
 		// Since we allow servers to filter on the language mode we fire such an event ourselves.
 		vscode.workspace.onDidOpenTextDocument((textDocument) => {
@@ -1032,7 +1036,7 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 					provider.didOpenNotebookCellTextDocument(notebookDocument, notebookCell);
 				}
 			}
-		});
+		}, undefined, this.cellListeners);
 		vscode.workspace.onDidChangeTextDocument((event) => {
 			if (event.contentChanges.length === 0) {
 				return;
@@ -1050,7 +1054,7 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 					provider.didChangeNotebookCellTextDocument(notebookDocument, cell, event);
 				}
 			}
-		});
+		}, undefined, this.cellListeners);
 		vscode.workspace.onDidCloseTextDocument((textDocument) => {
 			if (textDocument.uri.scheme !== NotebookDocumentSyncFeature.CellScheme) {
 				return;
@@ -1068,8 +1072,13 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 					provider.didCloseNotebookCellTextDocument(notebookDocument, notebookCell);
 				}
 			}
+		}, undefined, this.cellListeners);
+	}
 
-		});
+	private disposeCellListeners(): void {
+		for (const listener of this.cellListeners.splice(0)) {
+			listener.dispose();
+		}
 	}
 
 	getState(): FeatureState {
@@ -1127,6 +1136,9 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 	}
 
 	public register(data: RegistrationData<proto.NotebookDocumentSyncRegistrationOptions>): void {
+		if (this.cellListeners.length === 0) {
+			this.listenToCells();
+		}
 		const provider = new NotebookDocumentSyncFeatureProvider(
 			this.client,
 			data.registerOptions,
@@ -1143,6 +1155,9 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 			this.registrations.delete(id);
 			provider.dispose();
 		}
+		if (this.registrations.size === 0) {
+			this.disposeCellListeners();
+		}
 	}
 
 	public clear(): void {
@@ -1150,6 +1165,7 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 			provider.dispose();
 		}
 		this.registrations.clear();
+		this.disposeCellListeners();
 		this._onChangeNotificationSent.dispose();
 		this._onChangeNotificationSent = new vscode.EventEmitter<VNotebookDocumentChangeEvent>();
 		this._onOpenNotificationSent.dispose();
