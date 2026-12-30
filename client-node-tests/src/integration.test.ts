@@ -2854,6 +2854,43 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('A feature that fails to initialize still shuts the server down', async () => {
+		const received: string[] = [];
+		let exited!: () => void;
+		const exit = new Promise<void>(resolve => { exited = resolve; });
+		const server = net.createServer(socket => {
+			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(socket), new lsclient.StreamMessageWriter(socket));
+			connection.onRequest(lsclient.InitializeRequest.type, () => ({ capabilities: {} }));
+			connection.onRequest(lsclient.ShutdownRequest.type, () => { received.push('shutdown'); });
+			connection.onNotification(lsclient.ExitNotification.type, () => { received.push('exit'); });
+			connection.listen();
+			socket.once('close', () => exited());
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		const client = new lsclient.LanguageClient('failing-feature', 'Failing feature', () => new Promise<lsclient.StreamInfo>((resolve, reject) => {
+			const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+			socket.once('error', reject);
+			socket.once('connect', () => resolve({ reader: socket, writer: socket }));
+		}), { initializationFailedHandler: () => false });
+		client.registerFeature({
+			fillClientCapabilities: () => {},
+			initialize: () => { throw new Error('Feature failed'); },
+			getState: () => ({ kind: 'static' }),
+			clear: () => {}
+		});
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await assert.rejects(client.start(), /Feature failed/);
+			await exit;
+			assert.deepStrictEqual(received, ['shutdown', 'exit']);
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose().catch(() => {});
+			client.outputChannel.dispose();
+			server.close();
+		}
+	}).timeout(5000);
+
 	test('A refused initialization closes the socket to the server and does not restart', async () => {
 		const server = net.createServer(socket => {
 			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(socket), new lsclient.StreamMessageWriter(socket));

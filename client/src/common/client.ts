@@ -1617,6 +1617,9 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	}
 
 	private stopAfterFailedInitialize(connection: Connection): void {
+		// When the client is already running, for example because a feature failed to
+		// initialize, stop() shuts the server down and closes the connection itself.
+		const closeConnection = this.$state === ClientState.Starting && !this.terminatesServerProcess();
 		// The client is still starting, so the base shutdown rejects because the client is
 		// not running. Calling stop() still lets subclasses release what they own: the Node
 		// client terminates the server process. Nothing awaits the result, so handle the
@@ -1627,7 +1630,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		// Terminating a server process closes the connection. Otherwise, for example with a
 		// socket, nothing would close it. Disposing it skips the close handling, which could
 		// restart a client whose server just refused to initialize.
-		if (!this.terminatesServerProcess()) {
+		if (closeConnection) {
 			connection.end();
 			connection.dispose();
 		}
