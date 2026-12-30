@@ -2877,7 +2877,9 @@ suite('Server tests', () => {
 		await client.dispose();
 
 		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		const schedule = sinon.spy(globalThis, 'setTimeout');
+		// The spy wraps the fake setTimeout. In the default sandbox, a later sinon.restore() of another
+		// test would restore it once more and bring the fake one back.
+		const schedule = sinon.createSandbox().spy(globalThis, 'setTimeout');
 		// The delay for sending changes. The extension host has timers of its own.
 		const deliveries = () => schedule.getCalls().filter(call => call.args[1] === 250).length;
 		try {
