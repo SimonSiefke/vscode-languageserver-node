@@ -805,7 +805,8 @@ class BackgroundScheduler implements Disposable {
 				this.client.error(`Document pull failed for text document ${key}`, error, false);
 			}).finally(() => {
 				this.timeoutHandle = undefined;
-				this.documents.set(key, document, Touch.Last);
+				// Only touches the document. It could have been closed while it was pulled.
+				this.documents.get(key, Touch.Last);
 				if (key !== this.lastDocumentToPullKey()) {
 					this.runLoop();
 				}
