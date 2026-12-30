@@ -185,7 +185,10 @@ export class DidOpenTextDocumentFeature extends TextDocumentEventFeature<DidOpen
 	}
 
 	protected notificationSent(textDocument: TextDocument, type: ProtocolNotificationType<DidOpenTextDocumentParams, TextDocumentRegistrationOptions>, params: DidOpenTextDocumentParams): void {
-		this._syncedDocuments.set(textDocument.uri.toString(), textDocument);
+		// A middleware can delay the notification until the document is closed.
+		if (!textDocument.isClosed) {
+			this._syncedDocuments.set(textDocument.uri.toString(), textDocument);
+		}
 		super.notificationSent(textDocument, type, params);
 	}
 
@@ -689,7 +692,6 @@ class TextDocumentSnapshot implements TextDocument {
 	private readonly _isUntitled: boolean;
 	private readonly _encoding: string;
 	private readonly _isDirty: boolean;
-	private readonly _isClosed: boolean;
 
 	constructor(textDocument: TextDocument) {
 		this._extTextDocument = textDocument;
@@ -702,7 +704,6 @@ class TextDocumentSnapshot implements TextDocument {
 		this._isUntitled = textDocument.isUntitled;
 		this._encoding = textDocument.encoding;
 		this._isDirty = textDocument.isDirty;
-		this._isClosed = textDocument.isClosed;
 
 		this._capturedTextDocument = TextDocumentImpl.create(this._uri.toString(), this._languageId, this._version, this._content);
 	}
@@ -740,7 +741,8 @@ class TextDocumentSnapshot implements TextDocument {
 	}
 
 	public get isClosed(): boolean {
-		return this._isClosed;
+		// Not part of the content, so tell whether the document is closed by now.
+		return this._extTextDocument.isClosed;
 	}
 
 	public save(): Thenable<boolean> {
