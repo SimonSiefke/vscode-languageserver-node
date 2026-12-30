@@ -1579,6 +1579,12 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 
 			await connection.sendNotification(InitializedNotification.type, {});
 
+			// The client can be stopped while the notification is sent. It is cleaned up already
+			// then, so nothing would dispose the listeners and features that are added below.
+			if (this._connection !== connection || !this.isRunning()) {
+				return result;
+			}
+
 			this.hookFileEvents(connection);
 			this.hookLogLevelChanged(connection);
 			this.hookConfigurationChanged(connection);
