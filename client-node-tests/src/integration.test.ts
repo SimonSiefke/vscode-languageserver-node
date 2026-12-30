@@ -2853,6 +2853,64 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	suite('Output channel of a disposed client', () => {
+		let channels: Set<vscode.LogOutputChannel>;
+		let createOutputChannel: sinon.SinonStub;
+
+		setup(() => {
+			channels = new Set();
+			const original = vscode.window.createOutputChannel;
+			createOutputChannel = sinon.stub(vscode.window, 'createOutputChannel').callsFake(((name: string) => {
+				const channel = original.call(vscode.window, name, { log: true });
+				channels.add(channel);
+				const dispose = channel.dispose;
+				return Object.create(channel, { dispose: { value: () => { channels.delete(channel); dispose.call(channel); } } });
+			}) as any);
+		});
+
+		teardown(() => {
+			createOutputChannel.restore();
+		});
+
+		function createClient(serverOptions: lsclient.ServerOptions): lsclient.LanguageClient {
+			return new lsclient.LanguageClient('output-channel', 'Output channel', serverOptions, {
+				errorHandler: {
+					error: () => ({ action: lsclient.ErrorAction.Continue }),
+					closed: () => ({ action: lsclient.CloseAction.DoNotRestart, handled: true }),
+				}
+			});
+		}
+
+		test('is disposed after the server crashed', async () => {
+			const client = createClient({ module: path.join(__dirname, './servers/nullServer.js'), transport: lsclient.TransportKind.ipc });
+			await client.start();
+			const stopped = new Promise<void>(resolve => client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Stopped) {
+					resolve();
+				}
+			}));
+			client.serverProcess!.kill();
+			await stopped;
+			assert.strictEqual(channels.size, 1, 'after the crash');
+			await client.dispose();
+			assert.strictEqual(channels.size, 0, 'after the client is disposed');
+		}).timeout(10000);
+
+		test('is disposed after the start failed', async () => {
+			const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+			try {
+				const client = createClient(() => Promise.reject(new Error('No server')));
+				await assert.rejects(client.start(), /No server/);
+				assert.strictEqual(channels.size, 1, 'after the failed start');
+				await assert.rejects(client.dispose(), /can't be stopped/);
+				client.error('late message', undefined, false);
+				assert.strictEqual(channels.size, 0, 'after the client is disposed');
+			} finally {
+				showErrorMessage.restore();
+			}
+		});
+	});
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
