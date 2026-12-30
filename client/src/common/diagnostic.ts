@@ -366,7 +366,7 @@ class DiagnosticRequestor implements Disposable {
 		this.pendingDocumentForgets.delete(DocumentOrUri.asKey(document));
 	}
 
-	public pull(document: TextDocument | Uri, cb?: () => void): void {
+	public pull(document: TextDocument | Uri, cb?: () => void, onError?: () => void): void {
 		if (this.isDisposed) {
 			return;
 		}
@@ -377,6 +377,9 @@ class DiagnosticRequestor implements Disposable {
 			}
 		}, (error) => {
 			this.client.error(`Document pull failed for text document ${uri.toString()}`, error, false);
+			if (onError) {
+				onError();
+			}
 		});
 	}
 
@@ -463,12 +466,14 @@ class DiagnosticRequestor implements Disposable {
 			} else {
 				const pendingForget = Symbol();
 				this.pendingDocumentForgets.set(key, pendingForget);
-				this.pull(document, () => {
+				const forget = () => {
 					if (this.pendingDocumentForgets.get(key) === pendingForget) {
 						this.pendingDocumentForgets.delete(key);
 						this.forget(PullState.document, document);
 					}
-				});
+				};
+				// Also forget the document if the last pull fails, for example since the file got deleted.
+				this.pull(document, forget, forget);
 			}
 
 			// The previous resultId from the workspace pull state can map to diagnostics we no longer have
