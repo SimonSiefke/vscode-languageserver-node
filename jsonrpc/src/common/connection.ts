@@ -1136,6 +1136,7 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 			const key = responseMessage.id;
 			const responseHandler = responsePromises.get(key);
 			if (responseHandler) {
+				responsePromises.delete(key);
 				responseHandler.reject(new Error('The received response has neither a result nor an error property.'));
 			}
 		}
