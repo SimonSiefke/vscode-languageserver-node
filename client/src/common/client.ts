@@ -1215,7 +1215,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	}
 
 	private shouldLogToOutputChannel(): boolean {
-		if (this.$state !== ClientState.Stopped) {
+		// Don't create a new channel after the client got stopped or disposed.
+		if (this.$state !== ClientState.Stopped && this._disposed !== 'disposed') {
 			return true;
 		}
 		return this._outputChannel !== undefined;
@@ -1649,6 +1650,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			return this.stop(timeout);
 		} finally {
 			this._disposed = 'disposed';
+			// Stopping only cleans up the channel of a running client. The channel is kept when
+			// the server crashed or the start failed, so that its messages can still be read.
+			if (this.$state === ClientState.Initial || this.$state === ClientState.StartFailed || this.$state === ClientState.Stopped) {
+				this.cleanUpChannel();
+			}
 		}
 	}
 
