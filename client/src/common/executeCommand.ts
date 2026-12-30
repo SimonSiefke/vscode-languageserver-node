@@ -71,6 +71,7 @@ export class ExecuteCommandFeature implements DynamicFeature<ExecuteCommandRegis
 			);
 		};
 
+		this.unregister(data.id);
 		if (data.registerOptions.commands) {
 			const disposables: Disposable[] = [];
 			for (const command of data.registerOptions.commands) {

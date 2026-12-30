@@ -1127,6 +1127,7 @@ export class NotebookDocumentSyncFeature implements DynamicFeature<proto.Noteboo
 	}
 
 	public register(data: RegistrationData<proto.NotebookDocumentSyncRegistrationOptions>): void {
+		this.unregister(data.id);
 		const provider = new NotebookDocumentSyncFeatureProvider(
 			this.client,
 			data.registerOptions,

@@ -79,6 +79,7 @@ export class TextDocumentContentFeature implements DynamicFeature<TextDocumentCo
 	}
 
 	public register(data: RegistrationData<TextDocumentContentRegistrationOptions>): void {
+		this.unregister(data.id);
 		const registrations: TextDocumentContentProviderShape[] = [];
 		const disposables: vscode.Disposable[] = [];
 		for (const scheme of data.registerOptions.schemes) {

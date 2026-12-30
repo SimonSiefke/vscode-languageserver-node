@@ -537,6 +537,7 @@ export abstract class TextDocumentLanguageFeature<PO, RO extends TextDocumentReg
 		if (!data.registerOptions.documentSelector) {
 			return;
 		}
+		this.unregister(data.id);
 		const registration = this.registerLanguageProvider(data.registerOptions, data.id);
 		this._registrations.set(data.id, { disposable: registration[0], data, provider: registration[1] });
 	}
@@ -638,6 +639,7 @@ export abstract class WorkspaceFeature<RO, PR, M> implements DynamicFeature<RO> 
 	public abstract initialize(capabilities: ServerCapabilities, documentSelector: DocumentSelector | undefined): void;
 
 	public register(data: RegistrationData<RO>): void {
+		this.unregister(data.id);
 		const registration = this.registerLanguageProvider(data.registerOptions);
 		this._registrations.set(data.id, { disposable: registration[0], provider: registration[1] });
 	}
