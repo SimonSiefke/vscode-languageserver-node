@@ -35,7 +35,7 @@ export namespace CancellationToken {
 
 	export const Cancelled: CancellationToken = Object.freeze({
 		isCancellationRequested: true,
-		onCancellationRequested: Event.None
+		onCancellationRequested: (listener, thisArgs, disposables) => shortcutEvent(listener, thisArgs, disposables)
 	});
 
 	export function is(value: any): value is CancellationToken {

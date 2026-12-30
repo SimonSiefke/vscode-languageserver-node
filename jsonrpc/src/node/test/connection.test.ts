@@ -7,16 +7,16 @@ import * as assert from 'assert';
 
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { Duplex  } from 'stream';
+import { Duplex, PassThrough } from 'stream';
 import { inherits } from 'util';
 import { AsyncLocalStorage } from 'async_hooks';
 import { EventEmitter } from 'events';
 
-import { CancellationTokenSource, RequestType, RequestType0, RequestType3, ResponseError, NotificationType, NotificationType2, ErrorCodes, Trace, Tracer } from '../main';
+import { CancellationToken, CancellationTokenSource, RequestType, RequestType0, RequestType3, ResponseError, NotificationType, NotificationType2, ErrorCodes, Trace, Tracer } from '../main';
 
 import * as hostConnection from '../main';
 import { getCustomCancellationStrategy } from './customCancellationStrategy';
-import { ParameterStructures } from '../../common/messages';
+import { Message, ParameterStructures } from '../../common/messages';
 import { MessageChannel } from 'worker_threads';
 
 interface TestDuplex extends Duplex {
@@ -868,6 +868,34 @@ suite('Connection', () => {
 		client.listen();
 		source.cancel();
 		void client.sendRequest(type, source.token);
+	});
+
+	test('Cancelling a queued request notifies its handler', async () => {
+		const input = new PassThrough();
+		const output = new PassThrough();
+		const server = hostConnection.createMessageConnection(input, output, hostConnection.NullLogger);
+		let cancelledAtStart: boolean | undefined;
+		server.onRequest('test/wait', (token: CancellationToken) => {
+			cancelledAtStart = token.isCancellationRequested;
+			return new Promise<string>(resolve => {
+				token.onCancellationRequested(() => resolve('notified'));
+				setTimeout(() => resolve('not notified'), 0);
+			});
+		});
+		const response = new Promise<Message>(resolve => new hostConnection.StreamMessageReader(output).listen(resolve));
+		server.listen();
+		const frame = (message: object) => {
+			const content = JSON.stringify(message);
+			return `Content-Length: ${Buffer.byteLength(content)}\r\n\r\n${content}`;
+		};
+		try {
+			// Both messages arrive together, so the request is still queued when it is cancelled.
+			input.write(frame({ jsonrpc: '2.0', id: 1, method: 'test/wait' }) + frame({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: 1 } }));
+			assert.deepStrictEqual(await response, { jsonrpc: '2.0', id: 1, result: 'notified' });
+			assert.strictEqual(cancelledAtStart, true);
+		} finally {
+			server.dispose();
+		}
 	});
 
 	test('Custom Cancellation', (done) => {
