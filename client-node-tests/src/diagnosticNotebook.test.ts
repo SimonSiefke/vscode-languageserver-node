@@ -92,6 +92,8 @@ suite('Diagnostic Feature Notebook Tests', () => {
 			assert.deepStrictEqual(await changeKeptCell(), [uriOf(kept), uriOf(deleted)], 'after opening the cell again');
 		} finally {
 			feature.clear();
+			// VS Code fires `languages.onDidChangeDiagnostics` after 50 ms. Run that timer, otherwise the event never fires again.
+			await clock.tickAsync(50);
 		}
 	});
 });
