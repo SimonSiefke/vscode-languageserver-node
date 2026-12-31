@@ -1038,6 +1038,7 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				// Clear out any closed cells.
 				const closedCells = event.cells?.structure?.didClose || [];
 				for (const cell of closedCells) {
+					this.backgroundScheduler.remove(cell.document);
 					this.diagnosticRequestor.forgetDocument(cell.document);
 				}
 
@@ -1046,7 +1047,10 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				for (const cell of openedCells) {
 					if (matchesCell(cell)) {
 						pulledUris.add(cell.document.uri.toString());
-						this.diagnosticRequestor.pull(cell.document, () => { this.backgroundScheduler.trigger(); });
+						this.diagnosticRequestor.pull(cell.document, () => {
+							addToBackgroundIfNeeded(cell.document);
+							this.backgroundScheduler.trigger();
+						});
 					}
 				}
 
