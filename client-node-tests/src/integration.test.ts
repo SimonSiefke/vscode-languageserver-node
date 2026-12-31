@@ -2866,12 +2866,16 @@ suite('Server tests', () => {
 		const client = new lsclient.LanguageClient('setting-monitor', 'Setting monitor', () => Promise.reject(new Error('Not used')), {});
 		const start = sinon.stub(client, 'start').resolves();
 		try {
-			const disposable = new lsclient.SettingMonitor(client, 'server.enabled').start();
+			const monitor = new lsclient.SettingMonitor(client, 'server.enabled');
+			const first = monitor.start();
+			const second = monitor.start();
+			assert.strictEqual(start.callCount, 2, 'after the start');
+			first.dispose();
 			listeners.forEach(listener => listener());
-			assert.strictEqual(start.callCount, 2, 'before dispose');
-			disposable.dispose();
+			assert.strictEqual(start.callCount, 3, 'the second registration is still active');
+			second.dispose();
 			listeners.forEach(listener => listener());
-			assert.strictEqual(start.callCount, 2, 'after dispose');
+			assert.strictEqual(start.callCount, 3, 'after dispose');
 			assert.strictEqual(listeners.size, 0);
 		} finally {
 			start.restore();

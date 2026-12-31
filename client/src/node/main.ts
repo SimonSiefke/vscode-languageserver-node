@@ -625,19 +625,14 @@ export class LanguageClient extends BaseLanguageClient {
 
 export class SettingMonitor {
 
-	private _listeners: Disposable[];
-
 	constructor(private _client: LanguageClient, private _setting: string) {
-		this._listeners = [];
 	}
 
 	public start(): Disposable {
-		Workspace.onDidChangeConfiguration(this.onDidChangeConfiguration, this, this._listeners);
+		const listener = Workspace.onDidChangeConfiguration(this.onDidChangeConfiguration, this);
 		this.onDidChangeConfiguration();
 		return new Disposable(() => {
-			for (const listener of this._listeners.splice(0)) {
-				listener.dispose();
-			}
+			listener.dispose();
 			if (this._client.needsStop()) {
 				void this._client.stop();
 			}
