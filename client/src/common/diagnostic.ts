@@ -801,12 +801,16 @@ class BackgroundScheduler implements Disposable {
 				return;
 			}
 			const key = DocumentOrUri.asKey(document);
+			const isLast = key === this.lastDocumentToPullKey();
 			this.diagnosticRequestor.pullAsync(document).catch((error) => {
 				this.client.error(`Document pull failed for text document ${key}`, error, false);
 			}).finally(() => {
 				this.timeoutHandle = undefined;
-				this.documents.set(key, document, Touch.Last);
-				if (key !== this.lastDocumentToPullKey()) {
+				// Only touches the document. It could have been closed while it was pulled.
+				this.documents.get(key, Touch.Last);
+				// A document that was opened again while it was pulled is the last one now,
+				// but the documents before it are not pulled yet.
+				if (!isLast || key !== this.lastDocumentToPullKey()) {
 					this.runLoop();
 				}
 			});
@@ -939,6 +943,10 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				this.diagnosticRequestor.cancelPendingForget(textDocument);
 				// We already know about this document. This can happen via a tab open.
 				if (this.diagnosticRequestor.knowsSameVersion(PullState.document, textDocument)) {
+					// Closing the document removed it from the background pulls.
+					// The event can contain a copy, so look up the real document.
+					const uri = textDocument.uri.toString();
+					addToBackgroundIfNeeded(workspace.textDocuments.find(item => item.uri.toString() === uri) ?? textDocument);
 					return;
 				}
 				this.diagnosticRequestor.pull(textDocument, () => { addToBackgroundIfNeeded(textDocument); });
