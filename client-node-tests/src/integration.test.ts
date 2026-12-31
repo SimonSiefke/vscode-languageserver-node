@@ -2853,6 +2853,37 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('A disposed setting monitor ignores configuration changes', () => {
+		const listeners: Set<() => void> = new Set();
+		const onDidChangeConfiguration = sinon.stub(vscode.workspace, 'onDidChangeConfiguration').callsFake((listener: any, thisArgs?: any, disposables?: vscode.Disposable[]) => {
+			const bound = () => listener.call(thisArgs);
+			listeners.add(bound);
+			const disposable = new vscode.Disposable(() => { listeners.delete(bound); });
+			disposables?.push(disposable);
+			return disposable;
+		});
+		const getConfiguration = sinon.stub(vscode.workspace, 'getConfiguration').returns({ get: () => true } as any);
+		const client = new lsclient.LanguageClient('setting-monitor', 'Setting monitor', () => Promise.reject(new Error('Not used')), {});
+		const start = sinon.stub(client, 'start').resolves();
+		try {
+			const monitor = new lsclient.SettingMonitor(client, 'server.enabled');
+			const first = monitor.start();
+			const second = monitor.start();
+			assert.strictEqual(start.callCount, 2, 'after the start');
+			first.dispose();
+			listeners.forEach(listener => listener());
+			assert.strictEqual(start.callCount, 3, 'the second registration is still active');
+			second.dispose();
+			listeners.forEach(listener => listener());
+			assert.strictEqual(start.callCount, 3, 'after dispose');
+			assert.strictEqual(listeners.size, 0);
+		} finally {
+			start.restore();
+			getConfiguration.restore();
+			onDidChangeConfiguration.restore();
+		}
+	});
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
