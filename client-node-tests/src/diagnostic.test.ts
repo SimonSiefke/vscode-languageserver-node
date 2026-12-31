@@ -46,11 +46,11 @@ suite('Diagnostic Feature Tests', () => {
 		const report = { kind: 'full', items: [] };
 		const pulls: string[] = [];
 		let hold: Promise<void> | undefined;
-		sinon.stub(client, 'sendRequest').callsFake((async (_type: any, params: any) => {
+		sinon.stub(client, 'sendRequest').callsFake(async (_type: any, params: any) => {
 			pulls.push(params.textDocument.uri);
 			await hold;
 			return report;
-		}) as any);
+		});
 
 		const notificationSent = (method: string, textDocument: vscode.TextDocument) => (client as any).getFeature(method).notificationSent(textDocument, undefined, undefined);
 		const closed = createDocument('closed.txt');
@@ -77,13 +77,14 @@ suite('Diagnostic Feature Tests', () => {
 			hold = undefined;
 			await clock.tickAsync(0);
 
-			for (let i = 0; i < 3; i++) {
-				notificationSent(DidChangeTextDocumentNotification.method, other);
-				await clock.tickAsync(2000);
-			}
+			// Without the fix, this also pulls the closed document again.
+			notificationSent(DidChangeTextDocumentNotification.method, other);
+			await clock.tickAsync(2000);
 			assert.strictEqual(pullsOfClosed(), 2, 'after closing the document');
 		} finally {
 			feature.clear();
+			// VS Code fires `languages.onDidChangeDiagnostics` after 50 ms. Run that timer, otherwise the event never fires again.
+			await clock.tickAsync(50);
 		}
 	});
 });
