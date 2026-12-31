@@ -2876,7 +2876,7 @@ suite('Server tests', () => {
 			const document = { uri: vscode.Uri.parse('test-late-change:/test.txt'), languageId: 'plaintext', version: 2, getText: () => 'changed' } as vscode.TextDocument;
 			return feature.getProvider(document)!.send({ document, contentChanges: [{ text: 'changed' }] } as any);
 		};
-		const assertNoTimerAfterDelay = async (): Promise<void> => {
+		const assertNothingPendingAfterDelay = async (): Promise<void> => {
 			const delayer = (client as any)._pendingChangeDelayer;
 			assert.strictEqual(delayer.isTriggered(), true, 'after delivering the change');
 			// Longer than the delay for sending changes.
@@ -2884,22 +2884,24 @@ suite('Server tests', () => {
 			const triggered = delayer.isTriggered();
 			delayer.cancel();
 			assert.strictEqual(triggered, false, 'after the delay');
+			// Otherwise the change is sent after a later start, even when its document is outdated by then.
+			assert.strictEqual((feature as any).getPendingDocumentChanges(new Set()).length, 0, 'pending changes after the delay');
 		};
-		return { client, feature, change, release, assertNoTimerAfterDelay };
+		return { client, feature, change, release, assertNothingPendingAfterDelay };
 	}
 
 	test('A change delivered after the client is stopped does not schedule timers forever', async () => {
-		const { client, change, release, assertNoTimerAfterDelay } = createLateChangeClient();
+		const { client, change, release, assertNothingPendingAfterDelay } = createLateChangeClient();
 		await client.start();
 		const changed = change();
 		await client.dispose();
 		release();
 		await changed;
-		await assertNoTimerAfterDelay();
+		await assertNothingPendingAfterDelay();
 	}).timeout(10000);
 
 	test('A change delivered after a disposed client could not restart does not schedule timers forever', async () => {
-		const { client, change, release, assertNoTimerAfterDelay } = createLateChangeClient({
+		const { client, change, release, assertNothingPendingAfterDelay } = createLateChangeClient({
 			errorHandler: {
 				error: () => ({ action: lsclient.ErrorAction.Continue }),
 				closed: async () => {
@@ -2915,7 +2917,7 @@ suite('Server tests', () => {
 		await client.onCrash;
 		release();
 		await changed;
-		await assertNoTimerAfterDelay();
+		await assertNothingPendingAfterDelay();
 	}).timeout(10000);
 
 	test('A change delivered while the client starts again is sent once it is running', async () => {
