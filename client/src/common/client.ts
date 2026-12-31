@@ -1499,7 +1499,6 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			}
 
 			this._initializeResult = result;
-			this.$state = ClientState.Running;
 
 			let textDocumentSyncOptions: TextDocumentSyncOptions | undefined = undefined;
 			if (Is.number(result.capabilities.textDocumentSync)) {
@@ -1531,6 +1530,9 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			// See https://github.com/Microsoft/vscode-languageserver-node/issues/199
 			connection.onRequest('client/unregisterFeature', params => this.handleUnregistrationRequest(params));
 			connection.onRequest(ApplyWorkspaceEditRequest.type, params => this.handleApplyWorkspaceEdit(params));
+
+			// Not earlier, since a listener can register a handler for one of the methods above.
+			this.$state = ClientState.Running;
 
 			// Add pending notification, request and progress handlers.
 			for (const [method, { handler }] of this._pendingNotificationHandlers) {

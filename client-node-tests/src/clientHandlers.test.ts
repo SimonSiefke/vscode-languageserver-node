@@ -49,19 +49,20 @@ suite('Client Handler Tests', () => {
 		disposables.forEach(disposable => disposable.dispose());
 	}
 
-	/** Closes the connection like a server crash and calls `onStarting` while the client restarts. */
+	/** Closes the connection like a server crash, calls `onStarting` while the client restarts and waits for the restart. */
 	async function crash(onStarting?: () => void): Promise<void> {
 		await new Promise<void>(resolve => {
 			const listener = client.onDidChangeState(event => {
 				if (event.newState === lsclient.State.Starting) {
-					onStarting?.();
-				} else if (event.newState === lsclient.State.Running) {
 					listener.dispose();
+					onStarting?.();
 					resolve();
 				}
 			});
 			toClient.destroy();
 		});
+		// Rejects when the restart fails.
+		await client.start();
 	}
 
 	/** Returns which handlers are called for messages from the server. */
@@ -124,15 +125,45 @@ suite('Client Handler Tests', () => {
 		assert.deepStrictEqual(await callHandlers(), second);
 	}).timeout(10000);
 
+	test('A handler for a method of the client can be replaced when the client starts running', async () => {
+		const method = lsclient.PublishDiagnosticsNotification.method;
+		const first = client.onNotification(method, () => { called.push('first'); });
+		const listener = client.onDidChangeState(event => {
+			if (event.newState === lsclient.State.Running) {
+				client.onNotification(method, () => { called.push('second'); });
+			}
+		});
+		await client.start();
+		listener.dispose();
+		first.dispose();
+		await server.sendNotification(method, { uri: 'file:///a.txt', diagnostics: [] });
+		// Answered after the notification was handled.
+		await assert.rejects(server.sendRequest('test/request'));
+		assert.deepStrictEqual(called, ['second']);
+	}).timeout(10000);
+
 	test('A function registered again during a restart is kept when disposing the first registration', async () => {
 		await client.start();
-		const handler = () => { called.push('notification'); };
-		const first = client.onNotification('test/notification', handler);
+		const handler = () => { called.push('called'); };
+		const registerHandler = () => [client.onNotification('test/notification', handler), client.onRequest('test/request', handler)];
+		const first = registerHandler();
 		await crash(() => {
-			client.onNotification('test/notification', handler);
-			first.dispose();
+			registerHandler();
+			dispose(first);
 		});
-		assert.deepStrictEqual(await callHandlers(), ['notification', 'request not handled']);
+		assert.deepStrictEqual(await callHandlers(), ['called', 'called']);
+	}).timeout(10000);
+
+	test('Handlers are kept when registering them again on a closed connection fails', async () => {
+		await client.start();
+		registerNotificationAndRequest('first');
+		client.clientOptions.errorHandler!.closed = () => {
+			assert.throws(() => client.onNotification('test/notification', () => { called.push('second notification'); }));
+			assert.throws(() => client.onRequest('test/request', () => { called.push('second request'); }));
+			return { action: lsclient.CloseAction.Restart };
+		};
+		await crash();
+		assert.deepStrictEqual(await callHandlers(), ['first notification', 'first request']);
 	}).timeout(10000);
 
 	test('A progress handler is kept when registering its token again fails', async () => {
