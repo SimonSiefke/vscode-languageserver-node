@@ -134,6 +134,7 @@ export class WorkspaceFoldersFeature implements DynamicFeature<void> {
 	public register(data: RegistrationData<undefined>): void {
 		const id = data.id;
 		const client = this._client;
+		this.unregister(id);
 		const disposable = workspace.onDidChangeWorkspaceFolders((event) => {
 			const didChangeWorkspaceFolders = (event: VWorkspaceFoldersChangeEvent): Promise<void> => {
 				return this.doSendEvent(event.added, event.removed);

@@ -182,6 +182,7 @@ export class SyncConfigurationFeature implements DynamicFeature<DidChangeConfigu
 	}
 
 	public register(data: RegistrationData<DidChangeConfigurationRegistrationOptions>): void {
+		this.unregister(data.id);
 		const disposable = workspace.onDidChangeConfiguration((event) => {
 			this.onDidChangeConfiguration(data.registerOptions.section, event);
 		});
