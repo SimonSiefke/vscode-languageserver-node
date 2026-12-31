@@ -46,9 +46,18 @@ export namespace CancellationToken {
 	}
 }
 
-const shortcutEvent: Event<any> = Object.freeze(function (callback: Function, context?: any): any {
-	const handle = RAL().timer.setTimeout(callback.bind(context), 0);
-	return { dispose() { handle.dispose(); } };
+const shortcutEvent: Event<any> = Object.freeze(function (callback: Function, context?: any, disposables?: Disposable[]): any {
+	const handle = RAL().timer.setTimeout(() => {
+		// Like in an emitter, an error in a listener is only logged.
+		try {
+			callback.call(context);
+		} catch (error) {
+			RAL().console.error(error);
+		}
+	}, 0);
+	const result: Disposable = { dispose() { handle.dispose(); } };
+	disposables?.push(result);
+	return result;
 });
 
 class MutableToken implements CancellationToken {

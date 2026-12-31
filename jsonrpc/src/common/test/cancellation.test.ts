@@ -4,7 +4,7 @@
  * ------------------------------------------------------------------------------------------ */
 
 import * as assert from 'assert';
-import { CancellationToken, CancellationTokenSource } from '../api';
+import { CancellationToken, CancellationTokenSource, Disposable } from '../api';
 import RAL from '../ral';
 
 suite('CancellationTokenSource', () => {
@@ -66,5 +66,29 @@ suite('CancellationTokenSource', () => {
 		assert.strictEqual(notifications, 1);
 		assert.strictEqual(disposedNotifications, 0);
 		source.dispose();
+	});
+
+	test('listeners on a token cancelled before it was read can throw and be disposed with an array', async () => {
+		const source = new CancellationTokenSource();
+		source.cancel();
+		const error = new Error('listener failed');
+		const errors: unknown[] = [];
+		const console = RAL().console;
+		const consoleError = console.error;
+		console.error = (value: unknown) => { errors.push(value); };
+		try {
+			let disposedNotifications = 0;
+			const disposables: Disposable[] = [];
+			source.token.onCancellationRequested(() => { throw error; });
+			source.token.onCancellationRequested(() => disposedNotifications++, undefined, disposables);
+			assert.strictEqual(disposables.length, 1);
+			disposables[0].dispose();
+			await new Promise<void>(resolve => RAL().timer.setTimeout(resolve, 0));
+			assert.deepStrictEqual(errors, [error]);
+			assert.strictEqual(disposedNotifications, 0);
+		} finally {
+			console.error = consoleError;
+			source.dispose();
+		}
 	});
 });
