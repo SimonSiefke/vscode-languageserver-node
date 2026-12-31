@@ -110,11 +110,38 @@ suite('Client Handler Tests', () => {
 		assert.deepStrictEqual(await callHandlers(), ['second notification', 'second request']);
 	}).timeout(10000);
 
-	test('A progress handler stays disposable when registering its token again fails', async () => {
+	test('Handlers registered when the client is running again replace the old ones', async () => {
 		await client.start();
-		const [first] = register('first');
+		const first = register('first');
+		const listener = client.onDidChangeState(event => {
+			if (event.newState === lsclient.State.Running) {
+				register('second');
+			}
+		});
+		await crash();
+		listener.dispose();
+		dispose(first);
+		assert.deepStrictEqual(await callHandlers(), second);
+	}).timeout(10000);
+
+	test('A function registered again during a restart is kept when disposing the first registration', async () => {
+		await client.start();
+		const handler = () => { called.push('notification'); };
+		const first = client.onNotification('test/notification', handler);
+		await crash(() => {
+			client.onNotification('test/notification', handler);
+			first.dispose();
+		});
+		assert.deepStrictEqual(await callHandlers(), ['notification', 'request not handled']);
+	}).timeout(10000);
+
+	test('A progress handler is kept when registering its token again fails', async () => {
+		await client.start();
+		const first = register('first');
 		assert.throws(() => client.onProgress(progress, 'token', () => { called.push('second progress'); }));
-		first.dispose();
-		assert.deepStrictEqual(await callHandlers(), ['first notification', 'first request']);
+		await crash();
+		assert.deepStrictEqual(await callHandlers(), ['first progress', 'first notification', 'first request']);
+		dispose(first);
+		assert.deepStrictEqual(await callHandlers(), ['request not handled']);
 	}).timeout(10000);
 });
