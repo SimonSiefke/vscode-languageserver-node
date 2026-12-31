@@ -870,6 +870,26 @@ suite('Connection', () => {
 		void client.sendRequest(type, source.token);
 	});
 
+	test('Cancelling a queued request notifies its handler', async () => {
+		const proc: any = new EventEmitter();
+		const response = new Promise(resolve => proc.send = resolve);
+		const server = hostConnection.createMessageConnection(new hostConnection.IPCMessageReader(proc), new hostConnection.IPCMessageWriter(proc), hostConnection.NullLogger);
+		server.onRequest('test/wait', token => {
+			// If this fails, the error response fails the assertion below.
+			assert.strictEqual(token.isCancellationRequested, true);
+			return new Promise<string>(resolve => {
+				token.onCancellationRequested(() => resolve('notified'));
+				setTimeout(() => resolve('not notified'), 0);
+			});
+		});
+		server.listen();
+		// The reader delivers both messages synchronously, so the request is still queued when it is cancelled.
+		proc.emit('message', { jsonrpc: '2.0', id: 1, method: 'test/wait' });
+		proc.emit('message', { jsonrpc: '2.0', method: '$/cancelRequest', params: { id: 1 } });
+		assert.deepStrictEqual(await response, { jsonrpc: '2.0', id: 1, result: 'notified' });
+		server.dispose();
+	});
+
 	test('Custom Cancellation', (done) => {
 		const type = new hostConnection.RequestType0<void, void>('cancelTest');
 		const duplexStream1 = new TestDuplex('ds1');
