@@ -1652,6 +1652,10 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			return this.stop(timeout);
 		} finally {
 			this._disposed = 'disposed';
+			// Stopping doesn't clean up a client that is not running, for example when it was never started.
+			if (this.$state === ClientState.Initial || this.$state === ClientState.StartFailed || this.$state === ClientState.Stopped) {
+				this.cleanUpDiagnostics();
+			}
 		}
 	}
 
@@ -1738,13 +1742,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			feature.clear();
 		}
 		if ((mode === ShutdownMode.Stop || mode === ShutdownMode.Restart)) {
-			if (this._diagnostics === undefined) {
-				this._diagnostics = null;
-			}
-			if (this._diagnostics !== null) {
-				this._clientOptions.diagnosticCollectionProvider.dispose(this._diagnostics, DiagnosticCollectionSource.push);
-				this._diagnostics = null;
-			}
+			this.cleanUpDiagnostics();
 		}
 
 		if (this._idleInterval !== undefined) {
@@ -1752,6 +1750,13 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			this._idleInterval = undefined;
 		}
 		// this._idleStart = undefined;
+	}
+
+	private cleanUpDiagnostics(): void {
+		if (this._diagnostics) {
+			this._clientOptions.diagnosticCollectionProvider.dispose(this._diagnostics, DiagnosticCollectionSource.push);
+		}
+		this._diagnostics = null;
 	}
 
 	private cleanUpChannel(): void {

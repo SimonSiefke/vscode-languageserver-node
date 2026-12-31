@@ -2854,33 +2854,42 @@ class CrashClient extends lsclient.LanguageClient {
 
 suite('Server tests', () => {
 	test('A diagnostic collection created before the start is disposed with the client', async () => {
-		const collections: Set<vscode.DiagnosticCollection> = new Set();
 		const client = new lsclient.LanguageClient('early-diagnostics', 'Early diagnostics', {
 			module: path.join(__dirname, './servers/nullServer.js'),
 			transport: lsclient.TransportKind.ipc,
-		}, {
-			diagnosticCollectionProvider: {
-				create: (name) => {
-					const collection = vscode.languages.createDiagnosticCollection(name);
-					collections.add(collection);
-					return collection;
-				},
-				dispose: (collection) => {
-					collections.delete(collection);
-					collection.dispose();
-				}
-			}
-		});
-		try {
-			const diagnostics = client.diagnostics;
-			assert.ok(diagnostics);
-			await client.start();
-			assert.strictEqual(client.diagnostics, diagnostics);
-		} finally {
-			await client.dispose();
-		}
-		assert.strictEqual(collections.size, 0);
+		}, {});
+		const diagnostics = client.diagnostics!;
+		const dispose = sinon.spy(diagnostics, 'dispose');
+		await client.start();
+		const afterStart = client.diagnostics;
+		await client.stop();
+		const afterStop = client.diagnostics;
+		await client.start();
+		const afterRestart = client.diagnostics;
+		await client.dispose();
+
+		assert.ok(afterStart === diagnostics, 'the start keeps the collection');
+		assert.strictEqual(dispose.callCount, 1);
+		assert.strictEqual(afterStop, undefined);
+		assert.ok(afterRestart !== undefined && afterRestart !== diagnostics, 'a restart creates a new collection');
 	}).timeout(10000);
+
+	test('A diagnostic collection is disposed with a client that was never started', async () => {
+		const client = new lsclient.LanguageClient('never-started', 'Never started', () => Promise.reject(new Error('No server')), {});
+		const dispose = sinon.spy(client.diagnostics!, 'dispose');
+		await client.dispose();
+		assert.strictEqual(dispose.callCount, 1);
+		assert.strictEqual(client.diagnostics, undefined);
+	});
+
+	test('A diagnostic collection is disposed with a client that failed to start', async () => {
+		const client = new lsclient.LanguageClient('failed-start', 'Failed start', () => Promise.reject(new Error('No server')), {});
+		const dispose = sinon.spy(client.diagnostics!, 'dispose');
+		await assert.rejects(client.start());
+		await assert.rejects(client.dispose());
+		assert.strictEqual(dispose.callCount, 1);
+		assert.strictEqual(client.diagnostics, undefined);
+	});
 
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
