@@ -2865,14 +2865,14 @@ suite('Server tests', () => {
 			getState: () => ({ kind: 'static' }),
 			clear: () => { calls.push('clear'); }
 		});
-		// The client is running before it sends the initialized notification.
-		const stopped = new Promise<void>((resolve, reject) => {
-			const listener = client.onDidChangeState(event => {
-				if (event.newState === lsclient.State.Running) {
-					listener.dispose();
-					client.stop().then(resolve, reject);
-				}
-			});
+		// The client is running before it sends the initialized notification. Stop it in a
+		// microtask, so that the notification is already handed to the transport.
+		let stopped: Promise<void> | undefined;
+		const listener = client.onDidChangeState(event => {
+			if (event.newState === lsclient.State.Running) {
+				listener.dispose();
+				stopped = Promise.resolve().then(() => client.stop());
+			}
 		});
 		try {
 			await client.start();

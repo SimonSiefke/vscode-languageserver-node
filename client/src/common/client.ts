@@ -1581,7 +1581,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 
 			// The client can be stopped while the notification is sent. It is cleaned up already
 			// then, so nothing would dispose the listeners and features that are added below.
-			if (this._connection !== connection || !this.isRunning()) {
+			if (this.activeConnection() !== connection) {
 				return result;
 			}
 
