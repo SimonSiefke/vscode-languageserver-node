@@ -2903,7 +2903,8 @@ suite('Server tests', () => {
 			errorHandler: {
 				error: () => ({ action: lsclient.ErrorAction.Continue }),
 				closed: async () => {
-					await assert.rejects(client.dispose());
+					// Fails since the connection is closed already. The client ignores errors of this handler.
+					await client.dispose().catch(() => {});
 					return { action: lsclient.CloseAction.Restart, handled: true };
 				}
 			}
