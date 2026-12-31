@@ -2853,15 +2853,15 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
-	test('A change delivered after the client is stopped does not schedule timers forever', async () => {
+	/** Creates a client with full document sync. A middleware holds the change sent by `change` until `release` is called. */
+	function createLateChangeClient(options: lsclient.LanguageClientOptions = {}) {
 		let release!: () => void;
 		const released = new Promise<void>(resolve => { release = resolve; });
-		const documentSelector = [{ scheme: 'test-late-change', language: 'plaintext' }];
-		const client = new lsclient.LanguageClient('late-change', 'Late change', {
+		const client = new CrashClient('late-change', 'Late change', {
 			module: path.join(__dirname, './servers/nullServer.js'),
 			transport: lsclient.TransportKind.ipc,
 		}, {
-			documentSelector,
+			...options,
 			middleware: {
 				didChange: async (event, next) => {
 					await released;
@@ -2869,29 +2869,70 @@ suite('Server tests', () => {
 				}
 			}
 		});
-		await client.start();
 		const feature = client.getFeature(lsclient.DidChangeTextDocumentNotification.method);
-		feature.register({ id: '1', registerOptions: { documentSelector, syncKind: lsclient.TextDocumentSyncKind.Full } });
-		const document = { uri: vscode.Uri.parse('test-late-change:/test.txt'), languageId: 'plaintext', version: 2, getText: () => 'changed' } as any as vscode.TextDocument;
-		const changed = feature.getProvider(document)!.send({ document, contentChanges: [{ text: 'changed' }] } as any);
-		await client.dispose();
+		const change = (): Promise<void> => {
+			const documentSelector = [{ scheme: 'test-late-change', language: 'plaintext' }];
+			feature.register({ id: '1', registerOptions: { documentSelector, syncKind: lsclient.TextDocumentSyncKind.Full } });
+			const document = { uri: vscode.Uri.parse('test-late-change:/test.txt'), languageId: 'plaintext', version: 2, getText: () => 'changed' } as vscode.TextDocument;
+			return feature.getProvider(document)!.send({ document, contentChanges: [{ text: 'changed' }] } as any);
+		};
+		const assertNoTimerAfterDelay = async (): Promise<void> => {
+			const delayer = (client as any)._pendingChangeDelayer;
+			assert.strictEqual(delayer.isTriggered(), true, 'after delivering the change');
+			// Longer than the delay for sending changes.
+			await new Promise(resolve => setTimeout(resolve, 300));
+			const triggered = delayer.isTriggered();
+			delayer.cancel();
+			assert.strictEqual(triggered, false, 'after the delay');
+		};
+		return { client, feature, change, release, assertNoTimerAfterDelay };
+	}
 
-		const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		// The spy wraps the fake setTimeout. In the default sandbox, a later sinon.restore() of another
-		// test would restore it once more and bring the fake one back.
-		const schedule = sinon.createSandbox().spy(globalThis, 'setTimeout');
-		// The delay for sending changes. The extension host has timers of its own.
-		const deliveries = () => schedule.getCalls().filter(call => call.args[1] === 250).length;
-		try {
-			release();
-			await changed;
-			assert.strictEqual(deliveries(), 1, 'after delivering the change');
-			await clock.tickAsync(1000);
-			assert.strictEqual(deliveries(), 1, 'after the delay');
-		} finally {
-			schedule.restore();
-			clock.restore();
-		}
+	test('A change delivered after the client is stopped does not schedule timers forever', async () => {
+		const { client, change, release, assertNoTimerAfterDelay } = createLateChangeClient();
+		await client.start();
+		const changed = change();
+		await client.dispose();
+		release();
+		await changed;
+		await assertNoTimerAfterDelay();
+	}).timeout(10000);
+
+	test('A change delivered after a disposed client could not restart does not schedule timers forever', async () => {
+		const { client, change, release, assertNoTimerAfterDelay } = createLateChangeClient({
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: async () => {
+					await assert.rejects(client.dispose());
+					return { action: lsclient.CloseAction.Restart, handled: true };
+				}
+			}
+		});
+		await client.start();
+		const changed = change();
+		client.serverProcess!.kill();
+		await client.onCrash;
+		release();
+		await changed;
+		await assertNoTimerAfterDelay();
+	}).timeout(10000);
+
+	test('A change delivered while the client starts again is sent once it is running', async () => {
+		let starts = 0;
+		const { client, feature, change, release } = createLateChangeClient({
+			// The second start takes longer than the delay for sending changes.
+			initializationOptions: () => ++starts === 1 ? {} : new Promise(resolve => setTimeout(() => resolve({}), 400))
+		});
+		await client.start();
+		const changed = change();
+		await client.stop();
+		const sent = new Promise(resolve => feature.onNotificationSent(resolve));
+		const started = client.start();
+		release();
+		await changed;
+		await started;
+		await sent;
+		await client.dispose();
 	}).timeout(10000);
 
 	test('Concurrent starts reject when the server closes during initialization', async () => {
