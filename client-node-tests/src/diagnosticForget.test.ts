@@ -20,7 +20,8 @@ suite('Diagnostic Feature Forget Tests', () => {
 
 	// Other tests leave plain text documents open, so use a scheme that only the documents of this test have.
 	const documentSelector = [{ scheme: 'test-forget', language: 'plaintext' }];
-	const document: vscode.TextDocument = { uri: vscode.Uri.parse('test-forget:/test.txt'), languageId: 'plaintext', version: 1 } as any;
+	const createDocument = (path: string): vscode.TextDocument => ({ uri: vscode.Uri.parse(`test-forget:/${path}`), languageId: 'plaintext', version: 1 } as any);
+	const document = createDocument('test.txt');
 	const settle = () => new Promise(resolve => setImmediate(resolve));
 
 	let client: TestLanguageClient;
@@ -28,14 +29,17 @@ suite('Diagnostic Feature Forget Tests', () => {
 	let isVisible: boolean;
 	let fail: boolean;
 	let pulls: number;
+	let onPull: (document: vscode.TextDocument | vscode.Uri) => void;
 
 	setup(() => {
 		onTabOpen = new vscode.EventEmitter();
 		isVisible = true;
 		fail = false;
 		pulls = 0;
-		const provideDiagnostics = async () => {
+		onPull = () => {};
+		const provideDiagnostics = async (pulled: vscode.TextDocument | vscode.Uri) => {
 			pulls++;
+			onPull(pulled);
 			if (fail) {
 				throw new Error('The file does not exist');
 			}
@@ -45,7 +49,7 @@ suite('Diagnostic Feature Forget Tests', () => {
 		const visible = { onOpen: onTabOpen.event, onClose: () => new vscode.Disposable(() => {}), isVisible: () => isVisible };
 		sinon.stub(client, 'visibleDocuments').get(() => visible);
 		sinon.stub(client, 'error');
-		const registerOptions = { documentSelector, interFileDependencies: false, workspaceDiagnostics: true };
+		const registerOptions = { documentSelector, interFileDependencies: true, workspaceDiagnostics: true };
 		client.getFeature(DocumentDiagnosticRequest.method).register({ id: '1', registerOptions });
 	});
 
@@ -55,12 +59,12 @@ suite('Diagnostic Feature Forget Tests', () => {
 		sinon.restore();
 	});
 
-	function open(): void {
-		(client.getFeature(DidOpenTextDocumentNotification.method) as any).notificationSent(document, undefined, undefined);
+	function open(textDocument = document): void {
+		(client.getFeature(DidOpenTextDocumentNotification.method) as any).notificationSent(textDocument, undefined, undefined);
 	}
 
-	function change(): void {
-		(client.getFeature(DidChangeTextDocumentNotification.method) as any).notificationSent(document, undefined, undefined);
+	function change(textDocument = document): void {
+		(client.getFeature(DidChangeTextDocumentNotification.method) as any).notificationSent(textDocument, undefined, undefined);
 	}
 
 	function forget(): void {
@@ -112,4 +116,24 @@ suite('Diagnostic Feature Forget Tests', () => {
 			assert.strictEqual(pulls, 3);
 		});
 	}
+
+	test('A document that is shown again during its last pull is pulled when another document changes', async () => {
+		const other = createDocument('other.txt');
+		sinon.stub(vscode.workspace, 'textDocuments').get(() => [document, other]);
+		open();
+		open(other);
+		await settle();
+		forget();
+		onTabOpen.fire(new Set([document.uri]));
+		await settle();
+		const pulled = new Promise<void>(resolve => {
+			onPull = pulledDocument => {
+				if (pulledDocument === document) {
+					resolve();
+				}
+			};
+		});
+		change(other);
+		await pulled;
+	}).timeout(5000);
 });

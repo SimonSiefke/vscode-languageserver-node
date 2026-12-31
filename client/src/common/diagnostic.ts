@@ -966,12 +966,6 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 
 		disposables.push(visibleDocuments.onOpen((opened) => {
 			for (const resource of opened) {
-				// We already know about this document. This can happen via a document open.
-				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
-					// The document is visible again, so keep it when its last pull is done.
-					this.diagnosticRequestor.cancelPendingForget(resource);
-					continue;
-				}
 				const uriStr = resource.toString();
 				let textDocument: TextDocument | undefined;
 				for (const item of workspace.textDocuments) {
@@ -979,6 +973,16 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 						textDocument = item;
 						break;
 					}
+				}
+				// We already know about this document. This can happen via a document open.
+				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
+					// The document is visible again, so keep it when its last pull is done.
+					this.diagnosticRequestor.cancelPendingForget(resource);
+					// Closing the tab removed it from the background pulls.
+					if (textDocument !== undefined) {
+						addToBackgroundIfNeeded(textDocument);
+					}
+					continue;
 				}
 				// In VS Code the event timing is as follows:
 				// 1. tab events are fired.
