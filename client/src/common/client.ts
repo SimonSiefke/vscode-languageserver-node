@@ -1611,16 +1611,18 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				}
 				this.error('Server initialization failed.', error);
 			}
-			this.stopAfterFailedInitialize(connection);
+			this.stopAfterFailedInitialize(connection, error);
 			throw error;
 		}
 	}
 
-	private stopAfterFailedInitialize(connection: Connection): void {
+	private stopAfterFailedInitialize(connection: Connection, error: any): void {
 		// When the client is already running, for example because a feature failed to
 		// initialize, stop() shuts the server down and closes the connection itself.
 		// When the server already closed the connection, the close handling moves the client on.
-		const closeConnection = this.$state === ClientState.Starting && !connection.isClosed && !this.terminatesServerProcess();
+		// Writing the request can fail shortly before the close event of a socket.
+		const isClosed = connection.isClosed || (error instanceof ResponseError && error.code === ErrorCodes.MessageWriteError);
+		const closeConnection = this.$state === ClientState.Starting && !isClosed && !this.terminatesServerProcess();
 		// The client is still starting, so the base shutdown rejects because the client is
 		// not running. Calling stop() still lets subclasses release what they own: the Node
 		// client terminates the server process. Nothing awaits the result, so handle the
@@ -1632,13 +1634,13 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		// socket, nothing would close it. Disposing it skips the close handling, which could
 		// restart a client whose server just refused to initialize.
 		if (closeConnection) {
-			// A stopped client doesn't create its output channel anymore, so log before stopping it.
-			this.info('Connection to server got closed since the initialization failed.', undefined, false);
 			connection.end();
 			connection.dispose();
 			// The skipped close handling would also have stopped the client. Do it here, otherwise
 			// start() returns the rejected promise for ever, and the client can't be started again.
 			this._connection = undefined;
+			// A stopped client doesn't create its output channel anymore, so log before stopping it.
+			this.info('Connection to server got closed since the initialization failed.', undefined, false);
 			this.cleanUp(ShutdownMode.Stop);
 			this.$state = ClientState.StartFailed;
 			this._onStart = undefined;
