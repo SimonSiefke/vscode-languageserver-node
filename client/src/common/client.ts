@@ -984,39 +984,22 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		const method = typeof type === 'string' ? type : type.method;
 		this._requestHandlers.set(method, handler);
 		const connection = this.activeConnection();
-		let disposable: Disposable;
 		if (connection !== undefined) {
 			this._requestDisposables.set(method, connection.onRequest(type, handler));
-			disposable = {
-				dispose: () => {
-					const disposable = this._requestDisposables.get(method);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._requestDisposables.delete(method);
-					}
-				}
-			};
 		} else {
 			this._pendingRequestHandlers.set(method, handler);
-			disposable = {
-				dispose: () => {
-					this._pendingRequestHandlers.delete(method);
-					const disposable = this._requestDisposables.get(method);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._requestDisposables.delete(method);
-					}
-				}
-			};
 		}
 		return {
-			dispose: () => {
-				this._requestHandlers.delete(method);
-				// A restart makes the handlers pending again. Keep a handler that was registered later.
+			dispose: (): void => {
+				// Keep a handler that was registered later. A restart makes the handlers pending again.
 				if (this._pendingRequestHandlers.get(method) === handler) {
 					this._pendingRequestHandlers.delete(method);
 				}
-				disposable.dispose();
+				if (this._requestHandlers.get(method) === handler) {
+					this._requestHandlers.delete(method);
+					this._requestDisposables.get(method)?.dispose();
+					this._requestDisposables.delete(method);
+				}
 			}
 		};
 	}
@@ -1094,39 +1077,22 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		const method = typeof type === 'string' ? type : type.method;
 		this._notificationHandlers.set(method, handler);
 		const connection = this.activeConnection();
-		let disposable: Disposable;
 		if (connection !== undefined) {
 			this._notificationDisposables.set(method, connection.onNotification(type, handler));
-			disposable = {
-				dispose: () => {
-					const disposable = this._notificationDisposables.get(method);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._notificationDisposables.delete(method);
-					}
-				}
-			};
 		} else {
 			this._pendingNotificationHandlers.set(method, handler);
-			disposable = {
-				dispose: () => {
-					this._pendingNotificationHandlers.delete(method);
-					const disposable = this._notificationDisposables.get(method);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._notificationDisposables.delete(method);
-					}
-				}
-			};
 		}
 		return {
-			dispose: () => {
-				this._notificationHandlers.delete(method);
-				// A restart makes the handlers pending again. Keep a handler that was registered later.
+			dispose: (): void => {
+				// Keep a handler that was registered later. A restart makes the handlers pending again.
 				if (this._pendingNotificationHandlers.get(method) === handler) {
 					this._pendingNotificationHandlers.delete(method);
 				}
-				disposable.dispose();
+				if (this._notificationHandlers.get(method) === handler) {
+					this._notificationHandlers.delete(method);
+					this._notificationDisposables.get(method)?.dispose();
+					this._notificationDisposables.delete(method);
+				}
 			}
 		};
 	}
@@ -1147,9 +1113,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 
 	public onProgress<P>(type: ProgressType<P>, token: string | number, handler: NoInfer<NotificationHandler<P>>): Disposable {
 		const data = { type, handler };
-		this._progressHandlers.set(token, data);
 		const connection = this.activeConnection();
-		let disposable: Disposable;
 		const handleWorkDoneProgress = this._clientOptions.middleware?.handleWorkDoneProgress;
 		const realHandler = WorkDoneProgress.is(type) && handleWorkDoneProgress !== undefined
 			? (params: P) => {
@@ -1158,36 +1122,22 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			: handler;
 		if (connection !== undefined) {
 			this._progressDisposables.set(token, connection.onProgress(type, token, realHandler));
-			disposable = {
-				dispose: () => {
-					const disposable = this._progressDisposables.get(token);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._progressDisposables.delete(token);
-					}
-				}
-			};
 		} else {
 			this._pendingProgressHandlers.set(token, data);
-			disposable = {
-				dispose: () => {
-					this._pendingProgressHandlers.delete(token);
-					const disposable = this._progressDisposables.get(token);
-					if (disposable !== undefined) {
-						disposable.dispose();
-						this._progressDisposables.delete(token);
-					}
-				}
-			};
 		}
+		// Not earlier, registering a token that is in use throws.
+		this._progressHandlers.set(token, data);
 		return {
 			dispose: (): void => {
-				this._progressHandlers.delete(token);
-				// A restart makes the handlers pending again. Keep a handler that was registered later.
+				// Keep a handler that was registered later. A restart makes the handlers pending again.
 				if (this._pendingProgressHandlers.get(token) === data) {
 					this._pendingProgressHandlers.delete(token);
 				}
-				disposable.dispose();
+				if (this._progressHandlers.get(token) === data) {
+					this._progressHandlers.delete(token);
+					this._progressDisposables.get(token)?.dispose();
+					this._progressDisposables.delete(token);
+				}
 			}
 		};
 	}

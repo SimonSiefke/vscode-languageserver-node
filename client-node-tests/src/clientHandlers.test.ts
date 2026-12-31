@@ -14,90 +14,107 @@ suite('Client Handler Tests', () => {
 
 	const progress = new lsclient.ProgressType<number>();
 
-	/**
-	 * Registers handlers, lets the server crash and calls `onStarting` with them while the client restarts.
-	 * Returns what the handlers received after the restart.
-	 */
-	async function restart(onStarting: (register: (name: string) => vscode.Disposable[], first: vscode.Disposable[]) => void): Promise<string[]> {
-		let server!: lsclient.ProtocolConnection;
-		let crash!: () => void;
-		const startServer = async (): Promise<lsclient.StreamInfo> => {
+	let client: lsclient.LanguageClient;
+	let server: lsclient.ProtocolConnection;
+	let toClient: PassThrough;
+	let called: string[];
+
+	setup(() => {
+		called = [];
+		client = new lsclient.LanguageClient('test-handlers', 'Test Handlers', async (): Promise<lsclient.StreamInfo> => {
 			const toServer = new PassThrough();
-			const toClient = new PassThrough();
-			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(toServer), new lsclient.StreamMessageWriter(toClient));
-			connection.onRequest(lsclient.InitializeRequest.type, () => ({ capabilities: {} }));
-			connection.onRequest(lsclient.ShutdownRequest.type, () => undefined);
-			connection.onNotification(lsclient.ExitNotification.type, () => { toClient.end(); });
-			connection.listen();
-			server = connection;
-			crash = () => {
-				connection.dispose();
-				toClient.destroy();
-				toServer.destroy();
-			};
+			toClient = new PassThrough();
+			server = lsclient.createProtocolConnection(toServer, toClient);
+			server.onRequest(lsclient.InitializeRequest.type, () => ({ capabilities: {} }));
+			server.onRequest(lsclient.ShutdownRequest.type, () => undefined);
+			server.listen();
 			return { reader: toClient, writer: toServer };
-		};
-		let restarted = false;
-		const client = new lsclient.LanguageClient('test-handlers', 'Test Handlers', startServer, {
-			errorHandler: {
-				error: () => ({ action: lsclient.ErrorAction.Continue }),
-				closed: () => {
-					const action = restarted ? lsclient.CloseAction.DoNotRestart : lsclient.CloseAction.Restart;
-					restarted = true;
-					return { action, handled: true };
-				}
-			}
-		});
-		const called: string[] = [];
-		const register = (name: string): vscode.Disposable[] => [
-			client.onProgress(progress, 'token', () => { called.push(`${name} progress`); }),
+		}, {});
+	});
+
+	teardown(() => client.dispose());
+
+	function registerNotificationAndRequest(name: string): vscode.Disposable[] {
+		return [
 			client.onNotification('test/notification', () => { called.push(`${name} notification`); }),
 			client.onRequest('test/request', () => { called.push(`${name} request`); return null; })
 		];
-		await client.start();
-		try {
-			const first = register('first');
-			const running = new Promise<void>(resolve => {
-				client.onDidChangeState(event => {
-					if (event.newState === lsclient.State.Starting) {
-						onStarting(register, first);
-					} else if (event.newState === lsclient.State.Running) {
-						resolve();
-					}
-				});
-			});
-			crash();
-			await running;
+	}
 
-			await server.sendProgress(progress, 'token', 1);
-			await server.sendNotification('test/notification');
-			await server.sendRequest('test/request').catch(() => { called.push('request not handled'); });
-			return called;
-		} finally {
-			await client.dispose();
-		}
+	function register(name: string): vscode.Disposable[] {
+		return [client.onProgress(progress, 'token', () => { called.push(`${name} progress`); }), ...registerNotificationAndRequest(name)];
+	}
+
+	function dispose(disposables: vscode.Disposable[]): void {
+		disposables.forEach(disposable => disposable.dispose());
+	}
+
+	/** Closes the connection like a server crash and calls `onStarting` while the client restarts. */
+	async function crash(onStarting?: () => void): Promise<void> {
+		await new Promise<void>(resolve => {
+			const listener = client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Starting) {
+					onStarting?.();
+				} else if (event.newState === lsclient.State.Running) {
+					listener.dispose();
+					resolve();
+				}
+			});
+			toClient.destroy();
+		});
+	}
+
+	/** Returns which handlers are called for messages from the server. */
+	async function callHandlers(): Promise<string[]> {
+		called = [];
+		await server.sendProgress(progress, 'token', 1);
+		await server.sendNotification('test/notification');
+		await server.sendRequest('test/request').catch(() => { called.push('request not handled'); });
+		return called;
 	}
 
 	const second = ['second progress', 'second notification', 'second request'];
 
 	test('Handlers disposed during a restart are not registered on the new connection', async () => {
-		const called = await restart((_register, first) => first.forEach(disposable => disposable.dispose()));
-		assert.deepStrictEqual(called, ['request not handled']);
-	}).timeout(10000);
-
-	test('Handlers registered after disposing the old ones during a restart are kept', async () => {
-		const called = await restart((register, first) => {
-			first.forEach(disposable => disposable.dispose());
-			register('second');
-		});
-		assert.deepStrictEqual(called, second);
+		await client.start();
+		const first = register('first');
+		await crash(() => dispose(first));
+		assert.deepStrictEqual(await callHandlers(), ['request not handled']);
 	}).timeout(10000);
 
 	test('Handlers registered before disposing the old ones during a restart are kept', async () => {
-		const called = await restart((register, first) => {
+		await client.start();
+		const first = register('first');
+		await crash(() => {
 			register('second');
-			first.forEach(disposable => disposable.dispose());
+			dispose(first);
 		});
-		assert.deepStrictEqual(called, second);
+		assert.deepStrictEqual(await callHandlers(), second);
+		await crash();
+		assert.deepStrictEqual(await callHandlers(), second, 'after another restart');
+	}).timeout(10000);
+
+	test('Handlers registered before disposing the old ones before the start are kept', async () => {
+		const first = register('first');
+		register('second');
+		dispose(first);
+		await client.start();
+		assert.deepStrictEqual(await callHandlers(), second);
+	}).timeout(10000);
+
+	test('Handlers registered before disposing the old ones while the client runs are kept', async () => {
+		await client.start();
+		const first = registerNotificationAndRequest('first');
+		registerNotificationAndRequest('second');
+		dispose(first);
+		assert.deepStrictEqual(await callHandlers(), ['second notification', 'second request']);
+	}).timeout(10000);
+
+	test('A progress handler stays disposable when registering its token again fails', async () => {
+		await client.start();
+		const [first] = register('first');
+		assert.throws(() => client.onProgress(progress, 'token', () => { called.push('second progress'); }));
+		first.dispose();
+		assert.deepStrictEqual(await callHandlers(), ['first notification', 'first request']);
 	}).timeout(10000);
 });
