@@ -2853,6 +2853,39 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	test('Stopping while the initialized notification is sent does not initialize the features', async () => {
+		const client = new lsclient.LanguageClient('stop-while-initializing', 'Stop while initializing', {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		}, {});
+		const calls: string[] = [];
+		client.registerFeature({
+			fillClientCapabilities: () => {},
+			initialize: () => { calls.push('initialize'); },
+			getState: () => ({ kind: 'static' }),
+			clear: () => { calls.push('clear'); }
+		});
+		// The client is running before it sends the initialized notification. Stop it in a
+		// microtask, so that the notification is already handed to the transport.
+		let stopped: Promise<void> | undefined;
+		const listener = client.onDidChangeState(event => {
+			if (event.newState === lsclient.State.Running) {
+				listener.dispose();
+				stopped = Promise.resolve().then(() => client.stop());
+			}
+		});
+		try {
+			await client.start();
+			await stopped;
+			assert.deepStrictEqual(calls, ['clear']);
+			// The client can be started again.
+			await client.start();
+			assert.deepStrictEqual(calls, ['clear', 'initialize']);
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {
