@@ -93,14 +93,20 @@ suite('Browser IPC Reader / Writer', () => {
 		const { port1: port } = new MessageChannel();
 		const reader = new BrowserMessageReader(port);
 		const writer = new BrowserMessageWriter(port);
+		const errors: string[] = [];
+		const sendError = () => {
+			// Dispose also removes the callbacks, so add them every time.
+			reader.onError(() => errors.push('reader'));
+			writer.onError(() => errors.push('writer'));
+			port.dispatchEvent(new Event('error'));
+		};
+		reader.listen(() => {});
+		sendError();
+		assert.deepStrictEqual(errors, ['reader', 'writer']);
 		reader.dispose();
 		writer.dispose();
-		// Dispose also removes the callbacks, so add them afterwards.
-		const errors: string[] = [];
-		reader.onError(() => errors.push('reader'));
-		writer.onError(() => errors.push('writer'));
-		port.dispatchEvent(new Event('error'));
-		assert.deepStrictEqual(errors, []);
+		sendError();
+		assert.deepStrictEqual(errors, ['reader', 'writer']);
 		assert.strictEqual(port.onmessage, null);
 		port.close();
 	});
