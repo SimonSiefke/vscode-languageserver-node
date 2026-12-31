@@ -411,6 +411,10 @@ class DiagnosticRequestor implements Disposable {
 					// Clear the open request so that later pulls for this document aren't
 					// treated as already in flight.
 					this.openRequests.delete(key);
+					// Like after a successful pull, forget the document if it got closed in the meantime.
+					if (!this.visibleDocuments.isVisible(document)) {
+						this.documentStates.unTrack(PullState.document, document);
+					}
 					throw error;
 				}
 			}
@@ -964,6 +968,8 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 			for (const resource of opened) {
 				// We already know about this document. This can happen via a document open.
 				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
+					// The document is visible again, so keep it when its last pull is done.
+					this.diagnosticRequestor.cancelPendingForget(resource);
 					continue;
 				}
 				const uriStr = resource.toString();
