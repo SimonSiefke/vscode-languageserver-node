@@ -89,6 +89,59 @@ suite('Browser IPC Reader / Writer', () => {
 		void writer.write(request);
 	});
 
+	test('Dispose removes the listeners from the port', () => {
+		const { port1: port } = new MessageChannel();
+		const reader = new BrowserMessageReader(port);
+		const writer = new BrowserMessageWriter(port);
+		const errors: string[] = [];
+		const sendError = () => {
+			// Dispose also removes the callbacks, so add them every time.
+			reader.onError(() => errors.push('reader'));
+			writer.onError(() => errors.push('writer'));
+			port.dispatchEvent(new Event('error'));
+		};
+		reader.listen(() => {});
+		sendError();
+		assert.deepStrictEqual(errors, ['reader', 'writer']);
+		reader.dispose();
+		writer.dispose();
+		sendError();
+		assert.deepStrictEqual(errors, ['reader', 'writer']);
+		assert.strictEqual(port.onmessage, null);
+		port.close();
+	});
+
+	test('Dispose keeps the message listener of a newer reader', () => {
+		const { port1: port } = new MessageChannel();
+		const oldReader = new BrowserMessageReader(port);
+		const newReader = new BrowserMessageReader(port);
+		const listener = port.onmessage;
+		oldReader.dispose();
+		assert.ok(listener !== null);
+		assert.strictEqual(port.onmessage, listener);
+		newReader.dispose();
+		assert.strictEqual(port.onmessage, null);
+		port.close();
+	});
+
+	test('A reader can be used again after dispose', async () => {
+		const { port1, port2 } = new MessageChannel();
+		const reader = new BrowserMessageReader(port1);
+		const received: string[] = [];
+		reader.listen(() => received.push('first'));
+		reader.dispose();
+		await new Promise<void>(resolve => {
+			reader.listen(() => {
+				received.push('second');
+				resolve();
+			});
+			port2.postMessage({ jsonrpc: '2.0', method: 'test' });
+		});
+		assert.deepStrictEqual(received, ['second']);
+		reader.dispose();
+		port1.close();
+	});
+
 	test('MessageBuffer Simple', () => {
 		const buffer = RIL().messageBuffer.create('utf-8');
 		// TextEncoder don't support ascii. But utf-8 creates the same for the header.
