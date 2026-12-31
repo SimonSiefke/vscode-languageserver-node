@@ -366,7 +366,7 @@ class DiagnosticRequestor implements Disposable {
 		this.pendingDocumentForgets.delete(DocumentOrUri.asKey(document));
 	}
 
-	public pull(document: TextDocument | Uri, cb?: () => void): void {
+	public pull(document: TextDocument | Uri, cb?: () => void, onError?: () => void): void {
 		if (this.isDisposed) {
 			return;
 		}
@@ -377,6 +377,9 @@ class DiagnosticRequestor implements Disposable {
 			}
 		}, (error) => {
 			this.client.error(`Document pull failed for text document ${uri.toString()}`, error, false);
+			if (onError) {
+				onError();
+			}
 		});
 	}
 
@@ -408,6 +411,10 @@ class DiagnosticRequestor implements Disposable {
 					// Clear the open request so that later pulls for this document aren't
 					// treated as already in flight.
 					this.openRequests.delete(key);
+					// Like after a successful pull, forget the document if it got closed in the meantime.
+					if (!this.visibleDocuments.isVisible(document)) {
+						this.documentStates.unTrack(PullState.document, document);
+					}
 					throw error;
 				}
 			}
@@ -463,12 +470,14 @@ class DiagnosticRequestor implements Disposable {
 			} else {
 				const pendingForget = Symbol();
 				this.pendingDocumentForgets.set(key, pendingForget);
-				this.pull(document, () => {
+				const forget = () => {
 					if (this.pendingDocumentForgets.get(key) === pendingForget) {
 						this.pendingDocumentForgets.delete(key);
 						this.forget(PullState.document, document);
 					}
-				});
+				};
+				// Also forget the document if the last pull fails, for example since the file got deleted.
+				this.pull(document, forget, forget);
 			}
 
 			// The previous resultId from the workspace pull state can map to diagnostics we no longer have
@@ -957,10 +966,6 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 
 		disposables.push(visibleDocuments.onOpen((opened) => {
 			for (const resource of opened) {
-				// We already know about this document. This can happen via a document open.
-				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
-					continue;
-				}
 				const uriStr = resource.toString();
 				let textDocument: TextDocument | undefined;
 				for (const item of workspace.textDocuments) {
@@ -968,6 +973,17 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 						textDocument = item;
 						break;
 					}
+				}
+				// We already know about this document. This can happen via a document open.
+				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
+					// The text document is still open, so there is no open event that keeps it.
+					if (textDocument !== undefined) {
+						// Keep it when its last pull is done.
+						this.diagnosticRequestor.cancelPendingForget(resource);
+						// Closing the tab removed it from the background pulls.
+						addToBackgroundIfNeeded(textDocument);
+					}
+					continue;
 				}
 				// In VS Code the event timing is as follows:
 				// 1. tab events are fired.
