@@ -74,6 +74,8 @@ export class ExecuteCommandFeature implements DynamicFeature<ExecuteCommandRegis
 		this.unregister(data.id);
 		if (data.registerOptions.commands) {
 			const disposables: Disposable[] = [];
+			// Set before the loop, so that the commands before a failing one can still be unregistered.
+			this._commands.set(data.id, disposables);
 			for (const command of data.registerOptions.commands) {
 				disposables.push(Commands.registerCommand(command, (...args: any[]) => {
 					return middleware.executeCommand
@@ -81,7 +83,6 @@ export class ExecuteCommandFeature implements DynamicFeature<ExecuteCommandRegis
 						: executeCommand(command, args);
 				}));
 			}
-			this._commands.set(data.id, disposables);
 		}
 	}
 
