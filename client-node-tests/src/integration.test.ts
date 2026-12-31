@@ -2853,6 +2853,91 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
+	/** Creates a client with full document sync. A middleware holds the change sent by `change` until `release` is called. */
+	function createLateChangeClient(options: lsclient.LanguageClientOptions = {}) {
+		let release!: () => void;
+		const released = new Promise<void>(resolve => { release = resolve; });
+		const client = new CrashClient('late-change', 'Late change', {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			...options,
+			middleware: {
+				didChange: async (event, next) => {
+					await released;
+					await next(event);
+				}
+			}
+		});
+		const feature = client.getFeature(lsclient.DidChangeTextDocumentNotification.method);
+		const change = (): Promise<void> => {
+			const documentSelector = [{ scheme: 'test-late-change', language: 'plaintext' }];
+			feature.register({ id: '1', registerOptions: { documentSelector, syncKind: lsclient.TextDocumentSyncKind.Full } });
+			const document = { uri: vscode.Uri.parse('test-late-change:/test.txt'), languageId: 'plaintext', version: 2, getText: () => 'changed' } as vscode.TextDocument;
+			return feature.getProvider(document)!.send({ document, contentChanges: [{ text: 'changed' }] } as any);
+		};
+		const assertNothingPendingAfterDelay = async (): Promise<void> => {
+			const delayer = (client as any)._pendingChangeDelayer;
+			assert.strictEqual(delayer.isTriggered(), true, 'after delivering the change');
+			// Longer than the delay for sending changes.
+			await new Promise(resolve => setTimeout(resolve, 300));
+			const triggered = delayer.isTriggered();
+			delayer.cancel();
+			assert.strictEqual(triggered, false, 'after the delay');
+			// Otherwise the change is sent after a later start, even when its document is outdated by then.
+			assert.strictEqual((feature as any).getPendingDocumentChanges(new Set()).length, 0, 'pending changes after the delay');
+		};
+		return { client, feature, change, release, assertNothingPendingAfterDelay };
+	}
+
+	test('A change delivered after the client is stopped does not schedule timers forever', async () => {
+		const { client, change, release, assertNothingPendingAfterDelay } = createLateChangeClient();
+		await client.start();
+		const changed = change();
+		await client.dispose();
+		release();
+		await changed;
+		await assertNothingPendingAfterDelay();
+	}).timeout(10000);
+
+	test('A change delivered after a disposed client could not restart does not schedule timers forever', async () => {
+		const { client, change, release, assertNothingPendingAfterDelay } = createLateChangeClient({
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: async () => {
+					// Fails since the connection is closed already. The client ignores errors of this handler.
+					await client.dispose().catch(() => {});
+					return { action: lsclient.CloseAction.Restart, handled: true };
+				}
+			}
+		});
+		await client.start();
+		const changed = change();
+		client.serverProcess!.kill();
+		await client.onCrash;
+		release();
+		await changed;
+		await assertNothingPendingAfterDelay();
+	}).timeout(10000);
+
+	test('A change delivered while the client starts again is sent once it is running', async () => {
+		let starts = 0;
+		const { client, feature, change, release } = createLateChangeClient({
+			// The second start takes longer than the delay for sending changes.
+			initializationOptions: () => ++starts === 1 ? {} : new Promise(resolve => setTimeout(() => resolve({}), 400))
+		});
+		await client.start();
+		const changed = change();
+		await client.stop();
+		const sent = new Promise(resolve => feature.onNotificationSent(resolve));
+		const started = client.start();
+		release();
+		await changed;
+		await started;
+		await sent;
+		await client.dispose();
+	}).timeout(10000);
+
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
 		const client = new lsclient.LanguageClient('initialization-failure', 'Initialization failure', {

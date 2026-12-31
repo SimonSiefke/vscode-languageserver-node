@@ -1806,7 +1806,14 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		this._pendingChangeDelayer.trigger(async () => {
 			const connection = this.activeConnection();
 			if (connection === undefined) {
-				this.triggerPendingChangeDelivery();
+				if (this.$state === ClientState.Starting) {
+					this.triggerPendingChangeDelivery();
+				} else {
+					// There is no connection to wait for. A middleware delivered the change after the client
+					// was stopped, or after its restart was refused. Drop it like `stop()` does. After a later
+					// start, the server gets the current text with `didOpen`.
+					this._didChangeTextDocumentFeature!.getPendingDocumentChanges(new Set());
+				}
 				return;
 			}
 			await this.sendPendingFullTextDocumentChanges(connection);
