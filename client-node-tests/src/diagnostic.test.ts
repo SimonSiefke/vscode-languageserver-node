@@ -27,6 +27,7 @@ suite('Diagnostic Feature Tests', () => {
 	let client: TestLanguageClient;
 	let document: vscode.TextDocument;
 	let other: vscode.TextDocument;
+	let last: vscode.TextDocument;
 	let pulls: string[];
 	let hold: Promise<void> | undefined;
 
@@ -35,6 +36,7 @@ suite('Diagnostic Feature Tests', () => {
 		client = new TestLanguageClient('foo', 'bar', { documentSelector });
 		document = createDocument('document.txt');
 		other = createDocument('other.txt');
+		last = createDocument('last.txt');
 		pulls = [];
 		hold = undefined;
 		const visible = { onOpen: () => new vscode.Disposable(() => {}), onClose: () => new vscode.Disposable(() => {}), isVisible: (textDocument: vscode.TextDocument) => !textDocument.isClosed };
@@ -67,26 +69,32 @@ suite('Diagnostic Feature Tests', () => {
 		(client as any).getFeature(DidCloseTextDocumentNotification.method).aboutToSendNotification(document, undefined, undefined);
 	}
 
-	function pullsOfDocument(): number {
-		return pulls.filter(uri => uri === document.uri.toString()).length;
+	function pullsOf(textDocument: vscode.TextDocument): number {
+		return pulls.filter(uri => uri === textDocument.uri.toString()).length;
+	}
+
+	function register(workspaceDiagnostics: boolean): void {
+		// The client doesn't pull the workspace for this identifier.
+		const registerOptions = { identifier: 'da348dc5-c30a-4515-9d98-31ff3be38d14', documentSelector, interFileDependencies: true, workspaceDiagnostics };
+		client.getFeature(DocumentDiagnosticRequest.method).register({ id: '1', registerOptions });
 	}
 
 	// Returns while the background pull of the document is running.
-	async function startBackgroundPull(options: object): Promise<() => void> {
-		const registerOptions = { documentSelector, interFileDependencies: true, workspaceDiagnostics: false, ...options };
-		client.getFeature(DocumentDiagnosticRequest.method).register({ id: '1', registerOptions });
+	async function startBackgroundPull(workspaceDiagnostics: boolean): Promise<() => void> {
+		register(workspaceDiagnostics);
 		notificationSent(DidOpenTextDocumentNotification.method, other);
 		notificationSent(DidOpenTextDocumentNotification.method, document);
+		notificationSent(DidOpenTextDocumentNotification.method, last);
 		await clock.tickAsync(0);
 		notificationSent(DidChangeTextDocumentNotification.method, other);
 		// Pulls the other document in the background and moves it to the end, so the document is next.
 		await clock.tickAsync(500);
-		assert.strictEqual(pullsOfDocument(), 1, 'after opening the document');
+		assert.strictEqual(pullsOf(document), 1, 'after opening the document');
 
 		let release!: () => void;
 		hold = new Promise(resolve => { release = resolve; });
 		await clock.tickAsync(500);
-		assert.strictEqual(pullsOfDocument(), 2, 'pulled in the background');
+		assert.strictEqual(pullsOf(document), 2, 'pulled in the background');
 		return release;
 	}
 
@@ -97,24 +105,45 @@ suite('Diagnostic Feature Tests', () => {
 	}
 
 	test('A document closed during a background pull is not pulled again', async () => {
-		const release = await startBackgroundPull({});
+		const release = await startBackgroundPull(false);
 		Object.assign(document, { isClosed: true });
 		close();
 		release();
 		// Without the fix, this also pulls the closed document again.
 		await changeOther();
-		assert.strictEqual(pullsOfDocument(), 2);
+		assert.strictEqual(pullsOf(document), 2);
 	});
 
 	test('A document closed and opened again during a background pull is still pulled in the background', async () => {
-		// The client doesn't pull the workspace for this identifier.
-		const release = await startBackgroundPull({ identifier: 'da348dc5-c30a-4515-9d98-31ff3be38d14', workspaceDiagnostics: true });
+		const release = await startBackgroundPull(true);
 		close();
 		notificationSent(DidOpenTextDocumentNotification.method, document);
 		release();
 		await clock.tickAsync(0);
-		const before = pullsOfDocument();
+		const before = pullsOf(document);
 		await changeOther();
-		assert.strictEqual(pullsOfDocument(), before + 1);
+		assert.strictEqual(pullsOf(document), before + 1);
+	});
+
+	test('A document closed and opened again during a background pull does not stop the pulls of the other documents', async () => {
+		const release = await startBackgroundPull(true);
+		close();
+		notificationSent(DidOpenTextDocumentNotification.method, document);
+		release();
+		await clock.tickAsync(2000);
+		assert.strictEqual(pullsOf(last), 2);
+	});
+
+	test('The active document is not pulled in the background when it is opened with a copy', async () => {
+		sinon.stub(vscode.window, 'activeTextEditor').get(() => ({ document }));
+		register(true);
+		// After the registration, since that pulls all open documents.
+		sinon.stub(vscode.workspace, 'textDocuments').get(() => [document, other]);
+		notificationSent(DidOpenTextDocumentNotification.method, other);
+		notificationSent(DidOpenTextDocumentNotification.method, document);
+		// This happens with `delayOpenNotifications`.
+		notificationSent(DidOpenTextDocumentNotification.method, { ...document });
+		await changeOther();
+		assert.strictEqual(pullsOf(document), 1);
 	});
 });
