@@ -940,6 +940,8 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				this.diagnosticRequestor.cancelPendingForget(textDocument);
 				// We already know about this document. This can happen via a tab open.
 				if (this.diagnosticRequestor.knowsSameVersion(PullState.document, textDocument)) {
+					// Closing the document removed it from the background pulls.
+					addToBackgroundIfNeeded(textDocument);
 					return;
 				}
 				this.diagnosticRequestor.pull(textDocument, () => { addToBackgroundIfNeeded(textDocument); });
