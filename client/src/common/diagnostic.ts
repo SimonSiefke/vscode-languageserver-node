@@ -1047,7 +1047,10 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				for (const cell of openedCells) {
 					if (matchesCell(cell)) {
 						pulledUris.add(cell.document.uri.toString());
-						this.diagnosticRequestor.pull(cell.document, () => { this.backgroundScheduler.trigger(); });
+						this.diagnosticRequestor.pull(cell.document, () => {
+							addToBackgroundIfNeeded(cell.document);
+							this.backgroundScheduler.trigger();
+						});
 					}
 				}
 

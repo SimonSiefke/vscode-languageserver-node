@@ -31,7 +31,7 @@ suite('Diagnostic Feature Notebook Tests', () => {
 		sinon.restore();
 	});
 
-	test('A deleted cell is not pulled again in the background', async () => {
+	test('A deleted cell is only pulled in the background when it is opened again', async () => {
 		const client = new TestLanguageClient('foo', 'bar', { documentSelector });
 		const visible = { onOpen: () => new vscode.Disposable(() => {}), onClose: () => new vscode.Disposable(() => {}), isVisible: () => true };
 		sinon.stub(client, 'visibleDocuments').get(() => visible);
@@ -51,31 +51,34 @@ suite('Diagnostic Feature Notebook Tests', () => {
 		const kept = createCell('kept');
 		const deleted = createCell('deleted');
 		cells.push(kept, deleted);
-		const pullsOf = (cell: vscode.NotebookCell) => pulls.filter(uri => uri === cell.document.uri.toString()).length;
+		const uriOf = (cell: vscode.NotebookCell) => cell.document.uri.toString();
 
 		const notebookFeature = client.getFeature(NotebookDocumentSyncRegistrationType.method) as any;
 		const feature = client.getFeature(DocumentDiagnosticRequest.method);
 		feature.register({ id: '1', registerOptions: { documentSelector, interFileDependencies: true, workspaceDiagnostics: false } as any });
-		const changeKeptCell = async () => {
+		// Changes the kept cell and returns the cells that are pulled in the background after it.
+		const changeKeptCell = async (): Promise<string[]> => {
 			notebookFeature._onChangeNotificationSent.fire({ notebook, cells: { textContent: [{ document: kept.document }] } });
+			// The change pulls all cells of the notebook right away. Only the later pulls are background pulls.
+			await clock.tickAsync(0);
+			pulls.length = 0;
 			await clock.tickAsync(2000);
+			return pulls.slice();
 		};
 		try {
 			notebookFeature._onOpenNotificationSent.fire(notebook);
 			await clock.tickAsync(0);
-			const opened = pullsOf(deleted);
-			await clock.tickAsync(2000);
-			await changeKeptCell();
-			assert.ok(pullsOf(deleted) > opened, 'pulled after a change of the other cell');
+			assert.deepStrictEqual(await changeKeptCell(), [uriOf(kept), uriOf(deleted)], 'before deleting the cell');
 
 			cells.splice(1, 1);
 			notebookFeature._onChangeNotificationSent.fire({ notebook, cells: { structure: { array: { start: 1, deleteCount: 1 }, didOpen: [], didClose: [deleted] } } });
-			const beforeDelete = pullsOf(deleted);
-			const keptBefore = pullsOf(kept);
-			await changeKeptCell();
-			await changeKeptCell();
-			assert.strictEqual(pullsOf(deleted), beforeDelete, 'after deleting the cell');
-			assert.ok(pullsOf(kept) > keptBefore, 'the other cell is still pulled');
+			assert.deepStrictEqual(await changeKeptCell(), [uriOf(kept)], 'after deleting the cell');
+
+			// Also happens when the language of a cell changes: it is closed and opened again.
+			cells.push(deleted);
+			notebookFeature._onChangeNotificationSent.fire({ notebook, cells: { structure: { array: { start: 1, deleteCount: 0 }, didOpen: [deleted], didClose: [] } } });
+			await clock.tickAsync(2000);
+			assert.deepStrictEqual(await changeKeptCell(), [uriOf(kept), uriOf(deleted)], 'after opening the cell again');
 		} finally {
 			feature.clear();
 		}
