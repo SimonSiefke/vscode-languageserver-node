@@ -91,25 +91,16 @@ suite('Browser IPC Reader / Writer', () => {
 
 	test('Dispose removes the listeners from the port', () => {
 		const { port1: port } = new MessageChannel();
-		const errorListeners = new Set<unknown>();
-		const addEventListener = port.addEventListener;
-		const removeEventListener = port.removeEventListener;
-		port.addEventListener = (type: string, listener: any) => {
-			assert.strictEqual(type, 'error');
-			errorListeners.add(listener);
-			addEventListener.call(port, type, listener);
-		};
-		port.removeEventListener = (type: string, listener: any) => {
-			assert.strictEqual(type, 'error');
-			errorListeners.delete(listener);
-			removeEventListener.call(port, type, listener);
-		};
 		const reader = new BrowserMessageReader(port);
 		const writer = new BrowserMessageWriter(port);
-		assert.strictEqual(errorListeners.size, 2);
 		reader.dispose();
 		writer.dispose();
-		assert.strictEqual(errorListeners.size, 0);
+		// Dispose also removes the callbacks, so add them afterwards.
+		const errors: string[] = [];
+		reader.onError(() => errors.push('reader'));
+		writer.onError(() => errors.push('writer'));
+		port.dispatchEvent(new Event('error'));
+		assert.deepStrictEqual(errors, []);
 		assert.strictEqual(port.onmessage, null);
 		port.close();
 	});
@@ -125,6 +116,24 @@ suite('Browser IPC Reader / Writer', () => {
 		newReader.dispose();
 		assert.strictEqual(port.onmessage, null);
 		port.close();
+	});
+
+	test('A reader can be used again after dispose', async () => {
+		const { port1, port2 } = new MessageChannel();
+		const reader = new BrowserMessageReader(port1);
+		const received: string[] = [];
+		reader.listen(() => received.push('first'));
+		reader.dispose();
+		await new Promise<void>(resolve => {
+			reader.listen(() => {
+				received.push('second');
+				resolve();
+			});
+			port2.postMessage({ jsonrpc: '2.0', method: 'test' });
+		});
+		assert.deepStrictEqual(received, ['second']);
+		reader.dispose();
+		port1.close();
 	});
 
 	test('MessageBuffer Simple', () => {

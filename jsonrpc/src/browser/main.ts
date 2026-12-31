@@ -19,33 +19,41 @@ export class BrowserMessageReader extends AbstractMessageReader implements Messa
 
 	private _onData: Emitter<Message>;
 	private _messageListener: (event: MessageEvent) => void;
-	private _portListeners: Disposable;
+	private _portListeners: Disposable | undefined;
 
-	public constructor(port: MessagePort | Worker | DedicatedWorkerGlobalScope) {
+	public constructor(private port: MessagePort | Worker | DedicatedWorkerGlobalScope) {
 		super();
 		this._onData = new Emitter<Message>();
 		this._messageListener = (event: MessageEvent) => {
 			this._onData.fire(event.data);
 		};
-		const errorListener = (event: Event) => this.fireError(event);
-		port.addEventListener('error', errorListener);
-		port.onmessage = this._messageListener;
-		this._portListeners = Disposable.create(() => {
-			port.removeEventListener('error', errorListener);
-			// A newer reader could already use the port.
-			if (port.onmessage === this._messageListener) {
-				port.onmessage = null;
-			}
-		});
+		this._portListeners = this.addPortListeners();
 	}
 
 	public dispose(): void {
 		super.dispose();
-		this._portListeners.dispose();
+		this._onData.dispose();
+		this._portListeners?.dispose();
+		this._portListeners = undefined;
 	}
 
 	public listen(callback: DataCallback): Disposable {
+		// A client can use the same reader for every start, so it can already be disposed.
+		this._portListeners ??= this.addPortListeners();
 		return this._onData.event(callback);
+	}
+
+	private addPortListeners(): Disposable {
+		const errorListener = (event: Event) => this.fireError(event);
+		this.port.addEventListener('error', errorListener);
+		this.port.onmessage = this._messageListener;
+		return Disposable.create(() => {
+			this.port.removeEventListener('error', errorListener);
+			// A newer reader could already use the port.
+			if (this.port.onmessage === this._messageListener) {
+				this.port.onmessage = null;
+			}
+		});
 	}
 }
 
