@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import * as sinon from 'sinon';
 
 import { BaseLanguageClient, MessageTransports, DidCloseTextDocumentNotification, DidOpenTextDocumentNotification } from 'vscode-languageclient/node';
+import { DidOpenTextDocumentFeature } from 'vscode-languageclient/$test/common/textSynchronization';
 
 class TestLanguageClient extends BaseLanguageClient {
 	protected createMessageTransports(): Promise<MessageTransports> {
@@ -19,17 +20,20 @@ class TestLanguageClient extends BaseLanguageClient {
 suite('Did Open Text Document Feature Tests', () => {
 
 	// Other tests can leave documents open, so use a scheme that only this test has.
-	const documentSelector = [{ scheme: 'did-open-test' }];
+	const documentSelector = [{ scheme: 'did-open-test', language: 'plaintext' }];
 
 	teardown(() => {
 		sinon.restore();
 	});
 
-	async function openDocumentsAfterClose(delayOpenNotifications: boolean): Promise<number> {
+	/**
+	 * Opens a document and calls `whileDelayed` before the middleware sends the open notification.
+	 * Returns how many documents are recorded as open.
+	 */
+	async function countOpenDocuments(delayOpenNotifications: boolean, whileDelayed?: (document: any, close: () => Promise<void>) => Promise<void>): Promise<number> {
 		let release!: () => void;
 		const released = new Promise<void>(resolve => { release = resolve; });
 		const client = new TestLanguageClient('foo', 'bar', {
-			documentSelector,
 			textSynchronization: { delayOpenNotifications },
 			middleware: {
 				didOpen: async (document, next) => {
@@ -39,8 +43,7 @@ suite('Did Open Text Document Feature Tests', () => {
 			}
 		});
 		sinon.stub(client, 'sendNotification').resolves();
-		sinon.stub(client, 'visibleDocuments').get(() => ({ isVisible: () => false, onOpen: () => ({ dispose: () => {} }), onClose: () => ({ dispose: () => {} }) }));
-		const openFeature = client.getFeature(DidOpenTextDocumentNotification.method);
+		const openFeature = client.getFeature(DidOpenTextDocumentNotification.method) as DidOpenTextDocumentFeature;
 		const closeFeature = client.getFeature(DidCloseTextDocumentNotification.method);
 		openFeature.register({ id: '1', registerOptions: { documentSelector } });
 		closeFeature.register({ id: '2', registerOptions: { documentSelector } });
@@ -49,9 +52,8 @@ suite('Did Open Text Document Feature Tests', () => {
 				uri: vscode.Uri.parse('did-open-test:///test.txt'), languageId: 'plaintext', version: 1, isClosed: false, getText: () => ''
 			} as any as vscode.TextDocument;
 			const sent = openFeature.getProvider(document)!.send(document);
-			const opened = delayOpenNotifications ? (openFeature as any).sendPendingOpenNotifications() : sent;
-			Object.assign(document, { isClosed: true });
-			await closeFeature.getProvider(document)!.send(document);
+			const opened = delayOpenNotifications ? openFeature.sendPendingOpenNotifications() : sent;
+			await whileDelayed?.(document, () => closeFeature.getProvider(document)!.send(document));
 			release();
 			await opened;
 			return Array.from(openFeature.openDocuments).length;
@@ -61,11 +63,26 @@ suite('Did Open Text Document Feature Tests', () => {
 		}
 	}
 
-	test('A document closed while a middleware delays didOpen is not recorded as open', async () => {
-		assert.strictEqual(await openDocumentsAfterClose(false), 0);
-	});
+	for (const delayOpenNotifications of [false, true]) {
+		const name = `while a middleware delays didOpen (delayOpenNotifications: ${delayOpenNotifications})`;
 
-	test('A document closed while a middleware delays a pending didOpen is not recorded as open', async () => {
-		assert.strictEqual(await openDocumentsAfterClose(true), 0);
-	});
+		test(`A document that stays open ${name} is recorded as open`, async () => {
+			assert.strictEqual(await countOpenDocuments(delayOpenNotifications), 1);
+		});
+
+		test(`A document closed ${name} is not recorded as open`, async () => {
+			assert.strictEqual(await countOpenDocuments(delayOpenNotifications, async (document, close) => {
+				document.isClosed = true;
+				await close();
+			}), 0);
+		});
+
+		test(`A document whose language changes ${name} is not recorded as open`, async () => {
+			// VS Code closes the document and opens it again with the new language.
+			assert.strictEqual(await countOpenDocuments(delayOpenNotifications, async (document, close) => {
+				await close();
+				document.languageId = 'markdown';
+			}), 0);
+		});
+	}
 });

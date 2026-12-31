@@ -185,8 +185,9 @@ export class DidOpenTextDocumentFeature extends TextDocumentEventFeature<DidOpen
 	}
 
 	protected notificationSent(textDocument: TextDocument, type: ProtocolNotificationType<DidOpenTextDocumentParams, TextDocumentRegistrationOptions>, params: DidOpenTextDocumentParams): void {
-		// A middleware can delay the notification until the document is closed.
-		if (!textDocument.isClosed) {
+		// A middleware can delay the notification until the document is closed or doesn't
+		// match anymore, e.g. after a language change. A later close wouldn't remove it then.
+		if (!textDocument.isClosed && this.matches(textDocument)) {
 			this._syncedDocuments.set(textDocument.uri.toString(), textDocument);
 		}
 		super.notificationSent(textDocument, type, params);
@@ -741,8 +742,9 @@ class TextDocumentSnapshot implements TextDocument {
 	}
 
 	public get isClosed(): boolean {
-		// Not part of the content, so tell whether the document is closed by now.
-		return this._extTextDocument.isClosed;
+		// Not part of the content, so tell whether the document is closed by now. A language
+		// change closes the document and opens it again.
+		return this._extTextDocument.isClosed || this._extTextDocument.languageId !== this._languageId;
 	}
 
 	public save(): Thenable<boolean> {
