@@ -29,17 +29,16 @@ suite('Diagnostic Feature Forget Tests', () => {
 	let isVisible: boolean;
 	let fail: boolean;
 	let pulls: number;
-	let onPull: (document: vscode.TextDocument | vscode.Uri) => void;
+	let textDocuments: vscode.TextDocument[];
 
 	setup(() => {
 		onTabOpen = new vscode.EventEmitter();
 		isVisible = true;
 		fail = false;
 		pulls = 0;
-		onPull = () => {};
-		const provideDiagnostics = async (pulled: vscode.TextDocument | vscode.Uri) => {
+		textDocuments = [document];
+		const provideDiagnostics = async () => {
 			pulls++;
-			onPull(pulled);
 			if (fail) {
 				throw new Error('The file does not exist');
 			}
@@ -51,6 +50,8 @@ suite('Diagnostic Feature Forget Tests', () => {
 		sinon.stub(client, 'error');
 		const registerOptions = { documentSelector, interFileDependencies: true, workspaceDiagnostics: true };
 		client.getFeature(DocumentDiagnosticRequest.method).register({ id: '1', registerOptions });
+		// After the registration, since that pulls all open documents.
+		sinon.stub(vscode.workspace, 'textDocuments').get(() => textDocuments);
 	});
 
 	teardown(() => {
@@ -119,7 +120,7 @@ suite('Diagnostic Feature Forget Tests', () => {
 
 	test('A document that is shown again during its last pull is pulled when another document changes', async () => {
 		const other = createDocument('other.txt');
-		sinon.stub(vscode.workspace, 'textDocuments').get(() => [document, other]);
+		textDocuments = [document, other];
 		open();
 		open(other);
 		await settle();
@@ -127,13 +128,30 @@ suite('Diagnostic Feature Forget Tests', () => {
 		onTabOpen.fire(new Set([document.uri]));
 		await settle();
 		const pulled = new Promise<void>(resolve => {
-			onPull = pulledDocument => {
+			client.middleware.provideDiagnostics = async pulledDocument => {
 				if (pulledDocument === document) {
 					resolve();
 				}
+				return undefined;
 			};
 		});
+		// The background pulls wait 500 ms before each document.
 		change(other);
 		await pulled;
 	}).timeout(5000);
+
+	test('A document that is shown again without a text document is forgotten after its last pull', async () => {
+		open();
+		await settle();
+		forget();
+		// For example a tab that is not loaded yet, or the hex editor.
+		textDocuments = [];
+		onTabOpen.fire(new Set([document.uri]));
+		await settle();
+
+		// The document is unknown now, so there is nothing left to pull.
+		forget();
+		await settle();
+		assert.strictEqual(pulls, 2);
+	});
 });

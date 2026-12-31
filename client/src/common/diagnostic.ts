@@ -976,10 +976,11 @@ class DiagnosticFeatureProviderImpl implements DiagnosticProviderShape {
 				}
 				// We already know about this document. This can happen via a document open.
 				if (this.diagnosticRequestor.knows(PullState.document, resource)) {
-					// The document is visible again, so keep it when its last pull is done.
-					this.diagnosticRequestor.cancelPendingForget(resource);
-					// Closing the tab removed it from the background pulls.
+					// The text document is still open, so there is no open event that keeps it.
 					if (textDocument !== undefined) {
+						// Keep it when its last pull is done.
+						this.diagnosticRequestor.cancelPendingForget(resource);
+						// Closing the tab removed it from the background pulls.
 						addToBackgroundIfNeeded(textDocument);
 					}
 					continue;
