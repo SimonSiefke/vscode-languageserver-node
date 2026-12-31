@@ -525,7 +525,17 @@ class VisibleDocumentsImpl implements VisibleDocuments {
 		this.open = new Set();
 		this._onOpen = new EventEmitter();
 		this._onClose = new EventEmitter();
-		VisibleDocumentsImpl.fillVisibleResources(this.open);
+		this.listen();
+	}
+
+	/**
+	 * Listens to the editor until the visible documents are disposed. Does nothing
+	 * if they already listen.
+	 */
+	public listen(): void {
+		if (this.disposables.length > 0) {
+			return;
+		}
 		const updateVisibleDocuments = () => {
 			const oldTabs = this.open;
 			const currentTabs: Set<string> = new Set();
@@ -567,6 +577,9 @@ class VisibleDocumentsImpl implements VisibleDocuments {
 		this.disposables.push(Window.onDidChangeVisibleTextEditors((_editors: readonly TextEditor[]) => {
 			updateVisibleDocuments();
 		}));
+
+		// Report what changed while not listening.
+		updateVisibleDocuments();
 	}
 
 	public get onClose(): Event<Set<Uri>> {
@@ -578,7 +591,7 @@ class VisibleDocumentsImpl implements VisibleDocuments {
 	}
 
 	public dispose(): void {
-		this.disposables.forEach(disposable => disposable.dispose());
+		this.disposables.splice(0).forEach(disposable => disposable.dispose());
 	}
 
 	public isActive(document: TextDocument | Uri): boolean {
@@ -697,7 +710,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 
 	private readonly _c2p: c2p.Converter;
 	private readonly _p2c: p2c.Converter;
-	private _visibleDocuments: VisibleDocuments | undefined;
+	private _visibleDocuments: VisibleDocumentsImpl | undefined;
 
 	public constructor(id: string, name: string, clientOptions: LanguageClientOptions) {
 		this._id = id;
@@ -1649,6 +1662,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			return this.stop(timeout);
 		} finally {
 			this._disposed = 'disposed';
+			// Stopping doesn't clean up a client that is not running.
+			this._visibleDocuments?.dispose();
 		}
 	}
 
@@ -1734,6 +1749,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		for (const feature of Array.from(this._features.entries()).map(entry => entry[1]).reverse()) {
 			feature.clear();
 		}
+		// The object is kept since others can still listen to it when the client starts again.
+		this._visibleDocuments?.dispose();
 		if ((mode === ShutdownMode.Stop || mode === ShutdownMode.Restart)) {
 			if (this._diagnostics === undefined) {
 				this._diagnostics = null;
@@ -2249,6 +2266,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	}
 
 	private initializeFeatures(_connection: Connection): void {
+		this._visibleDocuments?.listen();
 		const documentSelector = this._clientOptions.documentSelector;
 		for (const feature of this._features) {
 			if (Is.func(feature.preInitialize)) {
