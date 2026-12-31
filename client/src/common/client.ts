@@ -1633,6 +1633,13 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		if (closeConnection) {
 			connection.end();
 			connection.dispose();
+			// The skipped close handling would also have stopped the client. Do it here, otherwise
+			// start() returns the rejected promise for ever, and the client can't be started again.
+			this._connection = undefined;
+			this.cleanUp(ShutdownMode.Stop);
+			this.$state = ClientState.StartFailed;
+			this._onStart = undefined;
+			this.$state = ClientState.Stopped;
 		}
 	}
 

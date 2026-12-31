@@ -5,6 +5,8 @@
 'use strict';
 
 import * as assert from 'assert';
+import type * as cp from 'child_process';
+import { once } from 'events';
 import * as net from 'net';
 import * as path from 'path';
 import * as sinon from 'sinon';
@@ -2854,75 +2856,121 @@ class CrashClient extends lsclient.LanguageClient {
 }
 
 suite('Server tests', () => {
-	test('A feature that fails to initialize still shuts the server down', async () => {
-		const received: string[] = [];
-		let exited!: () => void;
-		const exit = new Promise<void>(resolve => { exited = resolve; });
+	/** Rejects when the promise takes too long, so that a failing test still cleans up. */
+	async function withTimeout(promise: Promise<unknown>): Promise<void> {
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out')), 3000); })]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	/** Runs a test with a client that connects to a server over a socket. `closed` resolves when the socket of the client is closed. */
+	async function withSocketClient(setupServer: (connection: lsclient.ProtocolConnection) => void, run: (client: lsclient.LanguageClient, closed: Promise<void>) => Promise<void>): Promise<void> {
 		const server = net.createServer(socket => {
 			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(socket), new lsclient.StreamMessageWriter(socket));
-			connection.onRequest(lsclient.InitializeRequest.type, () => ({ capabilities: {} }));
-			connection.onRequest(lsclient.ShutdownRequest.type, () => { received.push('shutdown'); });
-			connection.onNotification(lsclient.ExitNotification.type, () => { received.push('exit'); });
+			setupServer(connection);
 			connection.listen();
-			socket.once('close', () => exited());
 		});
-		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-		const client = new lsclient.LanguageClient('failing-feature', 'Failing feature', () => new Promise<lsclient.StreamInfo>((resolve, reject) => {
+		await once(server.listen(0, '127.0.0.1'), 'listening');
+		let onClosed!: () => void;
+		const closed = new Promise<void>(resolve => { onClosed = resolve; });
+		const outputChannel = vscode.window.createOutputChannel('Socket client', { log: true });
+		const client = new lsclient.LanguageClient('socket-client', 'Socket client', async () => {
 			const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
-			socket.once('error', reject);
-			socket.once('connect', () => resolve({ reader: socket, writer: socket }));
-		}), { initializationFailedHandler: () => false });
-		client.registerFeature({
-			fillClientCapabilities: () => {},
-			initialize: () => { throw new Error('Feature failed'); },
-			getState: () => ({ kind: 'static' }),
-			clear: () => {}
-		});
+			socket.once('close', onClosed);
+			await once(socket, 'connect');
+			return { reader: socket, writer: socket };
+		}, { outputChannel, initializationFailedHandler: () => false });
 		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
 		try {
-			await assert.rejects(client.start(), /Feature failed/);
-			await exit;
-			assert.deepStrictEqual(received, ['shutdown', 'exit']);
+			await run(client, closed);
 		} finally {
 			showErrorMessage.restore();
 			await client.dispose().catch(() => {});
-			client.outputChannel.dispose();
+			outputChannel.dispose();
 			server.close();
 		}
+	}
+
+	test('A feature that fails to initialize still shuts the server down', async () => {
+		const received: string[] = [];
+		let onExit!: () => void;
+		const exited = new Promise<void>(resolve => { onExit = resolve; });
+		await withSocketClient(connection => {
+			connection.onRequest(lsclient.InitializeRequest.type, () => ({ capabilities: {} }));
+			connection.onRequest(lsclient.ShutdownRequest.type, () => { received.push('shutdown'); });
+			connection.onNotification(lsclient.ExitNotification.type, () => { received.push('exit'); onExit(); });
+		}, async client => {
+			client.registerFeature({
+				fillClientCapabilities: () => {},
+				initialize: () => { throw new Error('Feature failed'); },
+				getState: () => ({ kind: 'static' }),
+				clear: () => {}
+			});
+			await assert.rejects(client.start(), /Feature failed/);
+			await withTimeout(exited);
+			assert.deepStrictEqual(received, ['shutdown', 'exit']);
+		});
 	}).timeout(5000);
 
 	test('A refused initialization closes the socket to the server and does not restart', async () => {
-		const server = net.createServer(socket => {
-			const connection = lsclient.createProtocolConnection(new lsclient.StreamMessageReader(socket), new lsclient.StreamMessageWriter(socket));
+		await withSocketClient(connection => {
 			connection.onRequest(lsclient.InitializeRequest.type, () => new lsclient.ResponseError<lsclient.InitializeError>(1, 'Initialization refused'));
-			connection.listen();
+		}, async (client, closed) => {
+			const states: lsclient.State[] = [];
+			client.onDidChangeState(event => states.push(event.newState));
+			await assert.rejects(client.start(), /Initialization refused/);
+			await withTimeout(closed);
+			// The client gets the close event after this test. By default, it would restart then.
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(states, [lsclient.State.Starting, lsclient.State.StartFailed, lsclient.State.Stopped]);
 		});
-		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-		let closed!: Promise<void>;
-		const client = new lsclient.LanguageClient('refused-socket', 'Refused socket', () => new Promise<lsclient.StreamInfo>((resolve, reject) => {
-			const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
-			closed = new Promise(resolve => socket.once('close', () => resolve()));
-			socket.once('error', reject);
-			socket.once('connect', () => resolve({ reader: socket, writer: socket }));
-		}), {
-			// The default error handler restarts the client when the connection gets closed.
-			initializationFailedHandler: () => false
+	}).timeout(5000);
+
+	test('A client can be started again after a refused initialization', async () => {
+		let refuse = true;
+		await withSocketClient(connection => {
+			connection.onRequest(lsclient.InitializeRequest.type, () => refuse ? new lsclient.ResponseError<lsclient.InitializeError>(1, 'Initialization refused') : { capabilities: {} });
+			connection.onRequest(lsclient.ShutdownRequest.type, () => {});
+		}, async client => {
+			await assert.rejects(client.start(), /Initialization refused/);
+			refuse = false;
+			await client.restart();
+			assert.strictEqual(client.state, lsclient.State.Running);
 		});
-		const states: lsclient.State[] = [];
-		client.onDidChangeState(event => states.push(event.newState));
-		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+	}).timeout(5000);
+
+	test('A refused initialization closes the input of a detached server', async () => {
+		let server!: cp.ChildProcess;
+		let closed!: Promise<unknown>;
+		const outputChannel = vscode.window.createOutputChannel('Refused detached', { log: true });
+		const client: lsclient.LanguageClient = new lsclient.LanguageClient('refused-detached', 'Refused detached', {
+			command: process.execPath,
+			args: [path.join(__dirname, './servers/failInitializeServer.js')],
+			// The tests run in Electron, which needs this to behave like Node.js.
+			options: { detached: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } },
+			transport: lsclient.TransportKind.stdio,
+		}, {
+			outputChannel,
+			initializationFailedHandler: () => {
+				server = client.serverProcess!;
+				closed = once(server, 'close');
+				return false;
+			}
+		});
 		try {
 			await assert.rejects(client.start(), /Initialization refused/);
-			await closed;
-			await new Promise(resolve => setImmediate(resolve));
-			assert.deepStrictEqual(states, [lsclient.State.Starting, lsclient.State.StartFailed]);
+			await withTimeout(closed);
 		} finally {
-			showErrorMessage.restore();
+			// Only still runs when the test fails. The client logs the exit, so wait for it.
+			server.kill();
+			await closed;
 			await client.dispose().catch(() => {});
-			client.outputChannel.dispose();
-			server.close();
+			outputChannel.dispose();
 		}
-	}).timeout(5000);
+	}).timeout(7500);
 
 	test('Concurrent starts reject when the server closes during initialization', async () => {
 		const outputChannel = vscode.window.createOutputChannel('Initialization failure', { log: true });
