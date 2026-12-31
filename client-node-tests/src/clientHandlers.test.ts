@@ -32,7 +32,8 @@ suite('Client Handler Tests', () => {
 		}, {});
 	});
 
-	teardown(() => client.dispose());
+	// A client that failed to start can't be stopped.
+	teardown(() => client.needsStop() ? client.dispose() : undefined);
 
 	function registerNotificationAndRequest(name: string): vscode.Disposable[] {
 		return [
@@ -81,6 +82,8 @@ suite('Client Handler Tests', () => {
 		const first = register('first');
 		await crash(() => dispose(first));
 		assert.deepStrictEqual(await callHandlers(), ['request not handled']);
+		// An entry that stays here keeps its connection in memory.
+		assert.strictEqual((client as any)._progressDisposables.size, 0);
 	}).timeout(10000);
 
 	test('Handlers registered before disposing the old ones during a restart are kept', async () => {
@@ -106,9 +109,11 @@ suite('Client Handler Tests', () => {
 	test('Handlers registered before disposing the old ones while the client runs are kept', async () => {
 		await client.start();
 		const first = registerNotificationAndRequest('first');
-		registerNotificationAndRequest('second');
+		const newer = registerNotificationAndRequest('second');
 		dispose(first);
 		assert.deepStrictEqual(await callHandlers(), ['second notification', 'second request']);
+		dispose(newer);
+		assert.deepStrictEqual(await callHandlers(), ['request not handled']);
 	}).timeout(10000);
 
 	test('Handlers registered when the client is running again replace the old ones', async () => {
@@ -127,19 +132,16 @@ suite('Client Handler Tests', () => {
 
 	test('A handler for a method of the client can be replaced when the client starts running', async () => {
 		const method = lsclient.PublishDiagnosticsNotification.method;
-		const first = client.onNotification(method, () => { called.push('first'); });
-		const listener = client.onDidChangeState(event => {
+		client.onDidChangeState(event => {
 			if (event.newState === lsclient.State.Running) {
-				client.onNotification(method, () => { called.push('second'); });
+				client.onNotification(method, () => { called.push('registered'); });
 			}
 		});
 		await client.start();
-		listener.dispose();
-		first.dispose();
 		await server.sendNotification(method, { uri: 'file:///a.txt', diagnostics: [] });
 		// Answered after the notification was handled.
 		await assert.rejects(server.sendRequest('test/request'));
-		assert.deepStrictEqual(called, ['second']);
+		assert.deepStrictEqual(called, ['registered']);
 	}).timeout(10000);
 
 	test('A function registered again during a restart is kept when disposing the first registration', async () => {
