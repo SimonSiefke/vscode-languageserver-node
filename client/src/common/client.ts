@@ -536,8 +536,6 @@ class VisibleDocumentsImpl implements VisibleDocuments {
 		if (this.disposables.length > 0) {
 			return;
 		}
-		this.open = new Set();
-		VisibleDocumentsImpl.fillVisibleResources(this.open);
 		const updateVisibleDocuments = () => {
 			const oldTabs = this.open;
 			const currentTabs: Set<string> = new Set();
@@ -579,6 +577,9 @@ class VisibleDocumentsImpl implements VisibleDocuments {
 		this.disposables.push(Window.onDidChangeVisibleTextEditors((_editors: readonly TextEditor[]) => {
 			updateVisibleDocuments();
 		}));
+
+		// Report what changed while not listening.
+		updateVisibleDocuments();
 	}
 
 	public get onClose(): Event<Set<Uri>> {
@@ -1661,10 +1662,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			return this.stop(timeout);
 		} finally {
 			this._disposed = 'disposed';
-			// Stopping doesn't clean up a client that is not running, for example after a failed restart.
-			if (this.$state === ClientState.Initial || this.$state === ClientState.StartFailed || this.$state === ClientState.Stopped) {
-				this._visibleDocuments?.dispose();
-			}
+			// Stopping doesn't clean up a client that is not running.
+			this._visibleDocuments?.dispose();
 		}
 	}
 
@@ -1751,9 +1750,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			feature.clear();
 		}
 		// The object is kept since others can still listen to it when the client starts again.
-		if (mode === ShutdownMode.Stop) {
-			this._visibleDocuments?.dispose();
-		}
+		this._visibleDocuments?.dispose();
 		if ((mode === ShutdownMode.Stop || mode === ShutdownMode.Restart)) {
 			if (this._diagnostics === undefined) {
 				this._diagnostics = null;

@@ -2854,72 +2854,81 @@ class CrashClient extends lsclient.LanguageClient {
 
 suite('Server tests', () => {
 	suite('Visible documents', () => {
+		const sandbox = sinon.createSandbox();
+		const nullServer = { module: path.join(__dirname, './servers/nullServer.js'), transport: lsclient.TransportKind.ipc };
 		let listeners: number;
-		let stubs: { restore(): void }[];
+		let tabs: { input: vscode.TabInputText }[];
 
 		setup(() => {
 			listeners = 0;
+			tabs = [];
 			const subscribe = () => {
 				listeners++;
 				return new vscode.Disposable(() => { listeners--; });
 			};
 			// The tab groups object is frozen, so replace it as a whole.
-			stubs = [
-				sinon.stub(vscode.window, 'tabGroups').get(() => ({ all: [], onDidChangeTabs: subscribe })),
-				sinon.stub(vscode.window, 'onDidChangeVisibleTextEditors').callsFake(subscribe)
-			];
+			sandbox.stub(vscode.window, 'tabGroups').get(() => ({ all: [{ tabs }], onDidChangeTabs: subscribe }));
+			sandbox.stub(vscode.window, 'onDidChangeVisibleTextEditors').callsFake(subscribe);
 		});
 
 		teardown(() => {
-			stubs.forEach(stub => stub.restore());
+			sandbox.restore();
 		});
-
-		const nullServer = { module: path.join(__dirname, './servers/nullServer.js'), transport: lsclient.TransportKind.ipc };
 
 		test('listen to the editor only until the client is stopped', async () => {
 			const client = new lsclient.LanguageClient('visible-documents', 'Visible documents', nullServer, {});
+			const visibleDocuments = client.visibleDocuments;
 			try {
 				await client.start();
-				const visibleDocuments = client.visibleDocuments;
 				assert.strictEqual(listeners, 2, 'while the client is running');
 				await client.stop();
 				assert.strictEqual(listeners, 0, 'after the client is stopped');
+
+				const opened = new Set<string>();
+				visibleDocuments.onOpen(uris => uris.forEach(uri => opened.add(uri.toString())));
+				const uri = vscode.Uri.parse('test:/opened-while-stopped.txt');
+				tabs.push({ input: new vscode.TabInputText(uri) });
 				await client.start();
 				assert.strictEqual(client.visibleDocuments, visibleDocuments);
 				assert.strictEqual(listeners, 2, 'after the client is started again');
+				assert.strictEqual(visibleDocuments.isVisible(uri), true, 'opened while the client was stopped');
+				assert.ok(opened.has(uri.toString()), 'reported after the client is started again');
 			} finally {
 				await client.dispose();
 			}
 			assert.strictEqual(listeners, 0, 'after the client is disposed');
 		}).timeout(10000);
 
-		test('do not listen to the editor when the client is disposed after a failed restart', async () => {
-			const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
-			try {
-				const client = new lsclient.LanguageClient('visible-documents', 'Visible documents', nullServer, {
-					errorHandler: {
-						error: () => ({ action: lsclient.ErrorAction.Continue }),
-						closed: () => ({ action: lsclient.CloseAction.Restart, handled: true })
-					}
-				});
-				await client.start();
-				assert.ok(client.visibleDocuments);
-				const failed = new Promise<void>(resolve => client.onDidChangeState(event => {
-					if (event.newState === lsclient.State.StartFailed) {
-						resolve();
-					}
-				}));
-				const createMessageTransports = sinon.stub(client as any, 'createMessageTransports').rejects(new Error('No server'));
-				client.serverProcess!.kill();
-				await failed;
-				assert.strictEqual(createMessageTransports.callCount, 1);
-				await assert.rejects(client.dispose(), /can't be stopped/);
-				assert.strictEqual(listeners, 0, 'after the client is disposed');
-				client.outputChannel.dispose();
-			} finally {
-				showErrorMessage.restore();
-			}
+		test('do not listen to the editor after a failed restart', async () => {
+			sandbox.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+			const client = new lsclient.LanguageClient('visible-documents', 'Visible documents', nullServer, {
+				errorHandler: {
+					error: () => ({ action: lsclient.ErrorAction.Continue }),
+					closed: () => ({ action: lsclient.CloseAction.Restart, handled: true })
+				}
+			});
+			await client.start();
+			assert.ok(client.visibleDocuments);
+			const failed = new Promise<void>(resolve => client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.StartFailed) {
+					resolve();
+				}
+			}));
+			sandbox.stub(client as any, 'createMessageTransports').rejects(new Error('No server'));
+			client.serverProcess!.kill();
+			await failed;
+			assert.strictEqual(listeners, 0, 'after the failed restart');
+			await assert.rejects(client.dispose(), /can't be stopped/);
+			client.outputChannel.dispose();
 		}).timeout(10000);
+
+		test('do not listen to the editor after disposing a client that was not started', async () => {
+			const client = new lsclient.LanguageClient('visible-documents', 'Visible documents', nullServer, {});
+			assert.ok(client.visibleDocuments);
+			assert.strictEqual(listeners, 2, 'before the client is disposed');
+			await client.dispose();
+			assert.strictEqual(listeners, 0, 'after the client is disposed');
+		});
 	});
 
 	test('Concurrent starts reject when the server closes during initialization', async () => {
